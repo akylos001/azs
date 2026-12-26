@@ -48,7 +48,8 @@ pub const Launcher = struct {
 
     /// Draws the launcher panel filling the whole canvas (used by previews).
     pub fn draw(self: *Launcher, alloc: std.mem.Allocator, cv: *canvas_mod.Canvas, font: *font_mod.Font, theme: *const theme_mod.Theme, apps: []const desktop.App) void {
-        self.panel = .{ .x = 0, .y = 0, .w = cv.width, .h = cv.height };
+        const bb = cv.bounds();
+        self.panel = .{ .x = 0, .y = 0, .w = bb.w, .h = bb.h };
         self.drawPanel(alloc, cv, font, theme, apps);
     }
 
@@ -57,9 +58,10 @@ pub const Launcher = struct {
     pub fn drawOverlay(self: *Launcher, alloc: std.mem.Allocator, cv: *canvas_mod.Canvas, font: *font_mod.Font, theme: *const theme_mod.Theme, apps: []const desktop.App, panel_w: i32) void {
         cv.clear(0x00000000);
         const rows: i32 = @intCast(@min(@max(self.matches.len, 1), 8));
-        const pw = @min(panel_w, cv.width - 16);
-        const ph = @min(heightFor(rows), cv.height - 16);
-        self.panel = .{ .x = @divTrunc(cv.width - pw, 2), .y = @divTrunc(cv.height - ph, 2), .w = pw, .h = ph };
+        const bb = cv.bounds();
+        const pw = @min(panel_w, bb.w - 16);
+        const ph = @min(heightFor(rows), bb.h - 16);
+        self.panel = .{ .x = @divTrunc(bb.w - pw, 2), .y = @divTrunc(bb.h - ph, 2), .w = pw, .h = ph };
         self.drawPanel(alloc, cv, font, theme, apps);
     }
 
@@ -141,7 +143,7 @@ pub const Launcher = struct {
                 }
             }
             const app = apps[self.matches[i].index];
-            const isz = app_icons.icon_size;
+            const isz: i32 = if (self.icon_cache) |cache| cv.toLogical(cache.size) else app_icons.icon_size;
             const ir = Rect{ .x = rr.x + 10, .y = rr.y + @divTrunc(rr.h - isz, 2), .w = isz, .h = isz };
             var img: ?*const app_icons.Image = null;
             if (self.icon_cache) |cache| img = cache.get(app.icon);

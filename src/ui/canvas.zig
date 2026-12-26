@@ -60,20 +60,81 @@ pub const Canvas = struct {
     width: i32,
     height: i32,
     clip: Rect,
+    /// UI scale. Drawing coordinates are logical; the pixel buffer is physical
+    /// (logical * scale). `width`/`height` are the physical buffer size.
+    scale: f32 = 1,
 
     pub fn init(pixels: []Color, width: i32, height: i32) Canvas {
         return .{ .pixels = pixels, .width = width, .height = height, .clip = .{ .x = 0, .y = 0, .w = width, .h = height } };
     }
 
+    /// Same as `init`, but drawing coordinates are logical units scaled by `scale`.
+    pub fn initScaled(pixels: []Color, width: i32, height: i32, scale: f32) Canvas {
+        var cv = init(pixels, width, height);
+        cv.scale = if (scale > 0) scale else 1;
+        cv.clip = cv.bounds();
+        return cv;
+    }
+
+    pub fn toPhys(self: *const Canvas, v: i32) i32 {
+        if (self.scale == 1) return v;
+        return @intFromFloat(@round(@as(f32, @floatFromInt(v)) * self.scale));
+    }
+
+    pub fn toPhysF(self: *const Canvas, v: f32) f32 {
+        return v * self.scale;
+    }
+
+    pub fn toLogical(self: *const Canvas, v: i32) i32 {
+        if (self.scale == 1) return v;
+        return @intFromFloat(@round(@as(f32, @floatFromInt(v)) / self.scale));
+    }
+
+    pub fn mapRect(self: *const Canvas, r: Rect) Rect {
+        if (self.scale == 1) return r;
+        const x0 = self.toPhys(r.x);
+        const y0 = self.toPhys(r.y);
+        const x1 = self.toPhys(r.x + r.w);
+        const y1 = self.toPhys(r.y + r.h);
+        return .{ .x = x0, .y = y0, .w = x1 - x0, .h = y1 - y0 };
+    }
+
+    /// Logical bounds.
     pub fn bounds(self: *const Canvas) Rect {
-        return .{ .x = 0, .y = 0, .w = self.width, .h = self.height };
+        return .{ .x = 0, .y = 0, .w = self.toLogical(self.width), .h = self.toLogical(self.height) };
     }
 
     pub fn clear(self: *Canvas, c: Color) void {
         @memset(self.pixels, c);
     }
 
+    /// Writes one physical pixel (no scaling).
+    pub fn putPixelPhysical(self: *Canvas, x: i32, y: i32, c: Color) void {
+        if (self.scale != 1) {
+            const pc = self.mapRect(self.clip);
+            if (!pc.contains(x, y)) return;
+        } else if (!self.clip.contains(x, y)) return;
+        if (x < 0 or y < 0 or x >= self.width or y >= self.height) return;
+        const i: usize = @intCast(y * self.width + x);
+        self.pixels[i] = blend(self.pixels[i], c);
+    }
+
+    pub fn blendCoveragePhysical(self: *Canvas, x: i32, y: i32, c: Color, coverage: u8) void {
+        if (coverage == 0) return;
+        self.putPixelPhysical(x, y, color_mod.withAlpha(c, coverage));
+    }
+
+    /// Logical pixel.
     pub fn putPixel(self: *Canvas, x: i32, y: i32, c: Color) void {
+        if (self.scale != 1) {
+            const r = self.mapRect(.{ .x = x, .y = y, .w = 1, .h = 1 });
+            var yy = r.y;
+            while (yy < r.y + @max(r.h, 1)) : (yy += 1) {
+                var xx = r.x;
+                while (xx < r.x + @max(r.w, 1)) : (xx += 1) self.putPixelPhysical(xx, yy, c);
+            }
+            return;
+        }
         if (!self.clip.contains(x, y)) return;
         if (x < 0 or y < 0 or x >= self.width or y >= self.height) return;
         const i: usize = @intCast(y * self.width + x);
@@ -86,8 +147,9 @@ pub const Canvas = struct {
         self.putPixel(x, y, color_mod.withAlpha(c, coverage));
     }
 
-    pub fn fillRect(self: *Canvas, r: Rect, c: Color) void {
-        const rr = r.intersect(self.clip).intersect(self.bounds());
+    pub fn fillRect(self: *Canvas, logical: Rect, c: Color) void {
+        const r = self.mapRect(logical);
+        const rr = r.intersect(self.mapRect(self.clip)).intersect(.{ .x = 0, .y = 0, .w = self.width, .h = self.height });
         if (rr.isEmpty()) return;
         var y = rr.y;
         while (y < rr.y + rr.h) : (y += 1) {
@@ -149,9 +211,11 @@ pub const Canvas = struct {
         return @intFromFloat(cov * 255.0);
     }
 
-    pub fn fillRoundedRect(self: *Canvas, r: Rect, radius: i32, c: Color) void {
-        if (radius <= 0) return self.fillRect(r, c);
-        const rr = r.intersect(self.clip).intersect(self.bounds());
+    pub fn fillRoundedRect(self: *Canvas, logical: Rect, radius_l: i32, c: Color) void {
+        if (radius_l <= 0) return self.fillRect(logical, c);
+        const r = self.mapRect(logical);
+        const radius = self.toPhys(radius_l);
+        const rr = r.intersect(self.mapRect(self.clip)).intersect(.{ .x = 0, .y = 0, .w = self.width, .h = self.height });
         if (rr.isEmpty()) return;
         var y = rr.y;
         while (y < rr.y + rr.h) : (y += 1) {
@@ -166,8 +230,11 @@ pub const Canvas = struct {
     }
 
     /// Rounded rectangle outline.
-    pub fn strokeRoundedRect(self: *Canvas, r: Rect, radius: i32, thickness: i32, c: Color) void {
-        const rr = r.intersect(self.clip).intersect(self.bounds());
+    pub fn strokeRoundedRect(self: *Canvas, logical: Rect, radius_l: i32, thickness_l: i32, c: Color) void {
+        const r = self.mapRect(logical);
+        const radius = self.toPhys(radius_l);
+        const thickness = @max(1, self.toPhys(thickness_l));
+        const rr = r.intersect(self.mapRect(self.clip)).intersect(.{ .x = 0, .y = 0, .w = self.width, .h = self.height });
         if (rr.isEmpty()) return;
         const inner = r.inset(thickness);
         var y = rr.y;

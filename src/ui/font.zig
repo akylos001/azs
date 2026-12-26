@@ -39,6 +39,9 @@ pub const Font = struct {
     size_px: u32,
     cache: std.AutoHashMap(u32, Glyph),
     family: []u8,
+    /// UI scale: glyphs are rasterized at size_px (physical), while layout
+    /// positions and widths are logical units (physical / ui_scale).
+    ui_scale: f32 = 1,
 
     pub fn init(alloc: std.mem.Allocator, size_px: u32, preferred_family: []const u8) Font {
         var f = Font{
@@ -285,17 +288,17 @@ pub const Font = struct {
         if (self.faces[0]) |f| {
             const m = f.face.*.size.*.metrics;
             const h: i32 = @intCast(m.height >> 6);
-            if (h > 0) return h;
+            if (h > 0) return self.logical(h);
         }
-        return @intCast(self.size_px + 4);
+        return self.logical(@intCast(self.size_px + 4));
     }
 
     pub fn ascent(self: *const Font) i32 {
         if (self.faces[0]) |f| {
             const a: i32 = @intCast(f.face.*.size.*.metrics.ascender >> 6);
-            if (a > 0) return a;
+            if (a > 0) return self.logical(a);
         }
-        return @intCast(self.size_px);
+        return self.logical(@intCast(self.size_px));
     }
 
     fn glyph(self: *Font, cp: u21) ?*const Glyph {
@@ -395,7 +398,18 @@ pub const Font = struct {
         return @max(1, @as(i32, @intCast(self.size_px / 8)));
     }
 
+    fn logical(self: *const Font, v: i32) i32 {
+        if (self.ui_scale == 1) return v;
+        return @intFromFloat(@round(@as(f32, @floatFromInt(v)) / self.ui_scale));
+    }
+
     pub fn advanceOf(self: *Font, cp: u21) i32 {
+        if (self.faces[0] == null) return self.logical(6 * self.bitmapScale());
+        const g = self.glyph(cp) orelse return self.logical(6 * self.bitmapScale());
+        return self.logical(g.advance);
+    }
+
+    fn advanceOfRaw(self: *Font, cp: u21) i32 {
         if (self.faces[0] == null) return 6 * self.bitmapScale();
         const g = self.glyph(cp) orelse return 6 * self.bitmapScale();
         return g.advance;
@@ -409,16 +423,19 @@ pub const Font = struct {
     }
 
     /// Draws text with the baseline at `baseline_y`. Returns the advance width.
+    /// Draws text with the baseline at `baseline_y` (logical). Returns the logical advance width.
     pub fn drawText(self: *Font, cv: *Canvas, x: i32, baseline_y: i32, text: []const u8, col: Color) i32 {
-        var pen = x;
+        var pen = cv.toPhys(x);
+        const base = cv.toPhys(baseline_y);
+        const start = pen;
         var it = Utf8Iterator{ .bytes = text };
         while (it.next()) |cp| {
             if (self.faces[0] == null) {
-                pen += self.drawBitmapGlyph(cv, pen, baseline_y, cp, col);
+                pen += self.drawBitmapGlyph(cv, pen, base, cp, col);
                 continue;
             }
             const g = self.glyph(cp) orelse {
-                pen += self.drawBitmapGlyph(cv, pen, baseline_y, cp, col);
+                pen += self.drawBitmapGlyph(cv, pen, base, cp, col);
                 continue;
             };
             var gy: i32 = 0;
@@ -426,12 +443,12 @@ pub const Font = struct {
                 var gx: i32 = 0;
                 while (gx < g.w) : (gx += 1) {
                     const cov = g.bitmap[@intCast(gy * g.w + gx)];
-                    cv.blendCoverage(pen + g.left + gx, baseline_y - g.top + gy, col, cov);
+                    cv.blendCoveragePhysical(pen + g.left + gx, base - g.top + gy, col, cov);
                 }
             }
             pen += g.advance;
         }
-        return pen - x;
+        return cv.toLogical(pen - start);
     }
 
     /// Draws text vertically centered in a rectangle.
@@ -470,6 +487,7 @@ pub const Font = struct {
         }
     }
 
+    /// Physical coordinates.
     fn drawBitmapGlyph(self: *Font, cv: *Canvas, x: i32, baseline_y: i32, cp: u21, col: Color) i32 {
         const s = self.bitmapScale();
         const rows = bitmapRows(cp);
@@ -481,7 +499,7 @@ pub const Font = struct {
                     while (dy < s) : (dy += 1) {
                         var dx: i32 = 0;
                         while (dx < s) : (dx += 1) {
-                            cv.putPixel(x + @as(i32, rx) * s + dx, baseline_y - 7 * s + @as(i32, @intCast(ry)) * s + dy, col);
+                            cv.putPixelPhysical(x + @as(i32, rx) * s + dx, baseline_y - 7 * s + @as(i32, @intCast(ry)) * s + dy, col);
                         }
                     }
                 }

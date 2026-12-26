@@ -20,6 +20,9 @@ pub const Target = union(enum) {
     battery,
     notifications,
     control,
+    settings,
+    power,
+    cpu,
 };
 
 pub const Hits = struct {
@@ -32,6 +35,8 @@ pub const Hits = struct {
     battery: Rect = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
     notifications: Rect = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
     control: Rect = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
+    settings: Rect = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
+    power: Rect = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
 
     pub fn hit(self: *const Hits, x: i32, y: i32) Target {
         if (self.launcher.contains(x, y)) return .launcher;
@@ -39,6 +44,8 @@ pub const Hits = struct {
             if (r.contains(x, y)) return .{ .workspace = @intCast(i) };
         }
         if (self.notifications.contains(x, y)) return .notifications;
+        if (self.power.contains(x, y)) return .power;
+        if (self.settings.contains(x, y)) return .settings;
         if (self.control.contains(x, y)) return .control;
         if (self.volume.contains(x, y)) return .volume;
         if (self.network.contains(x, y)) return .network;
@@ -67,6 +74,11 @@ pub const DrawArgs = struct {
     notif_open: bool,
     hover: Target = .none,
     message: []const u8 = "",
+    cpu_percent: u8 = 0,
+    mem_percent: u8 = 0,
+    window_title: []const u8 = "",
+    network_label: []const u8 = "",
+    settings_open: bool = false,
 };
 
 fn pill(cv: *Canvas, r: Rect, bg: canvas_mod.Color, radius: i32) void {
@@ -107,43 +119,69 @@ pub fn draw(a: DrawArgs) Hits {
     const th = a.theme;
     const font = a.font;
     var hits = Hits{};
-    const W = cv.width;
-    const H = cv.height;
+    const b = cv.bounds();
+    const W = b.w;
+    const H = b.h;
     cv.clear(th.surface);
     cv.fillRect(.{ .x = 0, .y = H - 1, .w = W, .h = 1 }, th.border);
 
     const pad: i32 = 6;
     const bh = H - 2 * pad + 2;
     const by = @divTrunc(H - bh, 2);
+    const btn_w = bh + 4;
 
     // Launcher button
-    const lb = Rect{ .x = pad, .y = by, .w = bh + 4, .h = bh };
+    const lb = Rect{ .x = pad, .y = by, .w = btn_w, .h = bh };
     const lbg = if (a.launcher_open) th.accent else if (a.hover == .launcher) th.surface_alt else 0x00000000;
     pill(cv, lb, lbg, th.corner_radius_small);
     icons.draw(cv, .launcher, lb, if (a.launcher_open) th.accent_foreground else th.foreground);
     hits.launcher = lb;
 
-    // Workspace pills
+    // Workspace pills, numbered
     var x = lb.x + lb.w + 8;
     const count = @min(a.workspaces.count, 10);
     hits.workspace_count = count;
     var i: u8 = 0;
     while (i < count) : (i += 1) {
         const active = (i + 1) == a.workspaces.active;
-        const pw: i32 = if (active) 22 else 10;
-        const ph: i32 = 10;
+        const pw: i32 = if (active) 24 else 18;
+        const ph: i32 = 20;
         const r = Rect{ .x = x, .y = @divTrunc(H - ph, 2), .w = pw, .h = ph };
-        const col = if (active) th.accent else if (std.meta.eql(a.hover, Target{ .workspace = i })) th.foreground else th.muted;
-        cv.fillRoundedRect(r, ph / 2, col);
-        hits.workspaces[i] = .{ .x = x - 3, .y = 0, .w = pw + 6, .h = H };
-        x += pw + 6;
+        const bg = if (active) th.accent else if (std.meta.eql(a.hover, Target{ .workspace = i })) th.surface_alt else 0x00000000;
+        if (bg != 0) cv.fillRoundedRect(r, ph / 2, bg);
+        var nb: [4]u8 = undefined;
+        const label = std.fmt.bufPrint(&nb, "{d}", .{i + 1}) catch "";
+        const fg = if (active) th.accent_foreground else th.muted;
+        font.drawTextCentered(cv, r, label, fg);
+        hits.workspaces[i] = .{ .x = x - 2, .y = 0, .w = pw + 4, .h = H };
+        x += pw + 4;
     }
+
+    // Active window title (or AZRNOS)
+    const title: []const u8 = if (a.window_title.len > 0) a.window_title else "AZRNOS";
+    const title_x = x + 10;
+    const title_max = @max(0, @divTrunc(W, 2) - title_x - 160);
+    var tbuf: [256]u8 = undefined;
+    if (title_max > 30) font.drawTextEllipsized(cv, title_x, .{ .x = 0, .y = 0, .w = W, .h = H }, title_max, title, th.muted, &tbuf);
 
     // Right side, from the right edge
     var rx = W - pad;
-    const btn_w = bh + 4;
-    // control center
+    // power
     rx -= btn_w;
+    const pb = Rect{ .x = rx, .y = by, .w = btn_w, .h = bh };
+    pill(cv, pb, if (a.hover == .power) th.surface_alt else 0x00000000, th.corner_radius_small);
+    icons.draw(cv, .power, pb, th.foreground);
+    hits.power = pb;
+
+    // settings gear
+    rx -= btn_w + 2;
+    const gb = Rect{ .x = rx, .y = by, .w = btn_w, .h = bh };
+    pill(cv, gb, if (a.settings_open) th.accent else if (a.hover == .settings) th.surface_alt else 0x00000000, th.corner_radius_small);
+    icons.draw(cv, .gear, gb, if (a.settings_open) th.accent_foreground else th.foreground);
+    hits.settings = gb;
+
+    // control center
+    rx -= btn_w + 2;
     const cb = Rect{ .x = rx, .y = by, .w = btn_w, .h = bh };
     pill(cv, cb, if (a.control_open) th.accent else if (a.hover == .control) th.surface_alt else 0x00000000, th.corner_radius_small);
     icons.draw(cv, .sliders, cb, if (a.control_open) th.accent_foreground else th.foreground);
@@ -159,21 +197,17 @@ pub fn draw(a: DrawArgs) Hits {
     }
     hits.notifications = nb;
 
-    // status chips: battery, volume, network
-    var buf: [64]u8 = undefined;
     const chip_pad: i32 = 8;
+    var buf: [64]u8 = undefined;
     if (a.battery.present) {
         const txt = std.fmt.bufPrint(&buf, "{d}%{s}", .{ a.battery.percent, if (a.battery.charging) "+" else "" }) catch "";
-        const tw = font.textWidth(txt) + 22;
+        const tw = font.textWidth(txt) + chip_pad + 24;
         rx -= tw + 4;
         const r = Rect{ .x = rx, .y = by, .w = tw, .h = bh };
         if (a.hover == .battery) pill(cv, r, th.surface_alt, th.corner_radius_small);
-        // battery icon
-        const iw: i32 = 20;
-        const ix = r.x + 2;
         const fc = if (a.battery.charging) th.success else if (a.battery.percent <= 15) th.danger else th.foreground;
-        icons.battery(cv, .{ .x = ix, .y = r.y, .w = iw, .h = r.h }, th.muted, a.battery.percent, a.battery.charging, fc);
-        _ = font.drawTextCenteredY(cv, ix + iw + 5, r, txt, th.foreground);
+        icons.battery(cv, .{ .x = r.x + 2, .y = r.y, .w = 22, .h = r.h }, th.muted, a.battery.percent, a.battery.charging, fc);
+        _ = font.drawTextCenteredY(cv, r.x + 26, r, txt, th.foreground);
         hits.battery = r;
     }
     {
@@ -181,46 +215,54 @@ pub fn draw(a: DrawArgs) Hits {
         const txt = if (!a.volume.available)
             "--"
         else if (a.volume.muted)
-            "mute"
+            (if (a.cjk) "静音" else "mute")
         else
             std.fmt.bufPrint(&vbuf, "{d}%", .{a.volume.percent}) catch "";
-        const tw = font.textWidth(txt) + chip_pad + 16;
+        const tw = font.textWidth(txt) + chip_pad + 22;
         rx -= tw + 4;
         const r = Rect{ .x = rx, .y = by, .w = tw, .h = bh };
         if (a.hover == .volume) pill(cv, r, th.surface_alt, th.corner_radius_small);
-        // speaker icon
-        const sx = r.x + 2;
         const scol = if (a.volume.muted or !a.volume.available) th.muted else th.foreground;
-        icons.draw(cv, if (a.volume.muted) .speaker_muted else .speaker, .{ .x = sx, .y = r.y, .w = 18, .h = r.h }, scol);
-        _ = font.drawTextCenteredY(cv, sx + 20, r, txt, if (a.volume.muted) th.muted else th.foreground);
+        icons.draw(cv, if (a.volume.muted) .speaker_muted else .speaker, .{ .x = r.x + 2, .y = r.y, .w = 20, .h = r.h }, scol);
+        _ = font.drawTextCenteredY(cv, r.x + 24, r, txt, if (a.volume.muted) th.muted else th.foreground);
         hits.volume = r;
     }
     {
-        const txt: []const u8 = switch (a.network.kind) {
-            .offline => if (a.cjk) "离线" else "offline",
+        const txt: []const u8 = if (a.network_label.len > 0) a.network_label else switch (a.network.kind) {
+            .offline => if (a.cjk) "未连接" else "offline",
             .ethernet => if (a.cjk) "有线" else "wired",
             .wifi => "Wi-Fi",
             .other => a.network.iface(),
         };
-        const tw = font.textWidth(txt) + chip_pad + 14;
+        const tw = font.textWidth(txt) + chip_pad + 24;
         rx -= tw + 4;
         const r = Rect{ .x = rx, .y = by, .w = tw, .h = bh };
         if (a.hover == .network) pill(cv, r, th.surface_alt, th.corner_radius_small);
         const ncol = if (a.network.kind == .offline) th.danger else th.success;
-        const nx = r.x + 2;
         const net_icon: icons.Icon = switch (a.network.kind) {
             .offline => .offline,
             .wifi => .wifi,
             else => .ethernet,
         };
-        icons.draw(cv, net_icon, .{ .x = nx, .y = r.y, .w = 20, .h = r.h }, ncol);
-        _ = font.drawTextCenteredY(cv, nx + 14, r, txt, th.foreground);
+        icons.draw(cv, net_icon, .{ .x = r.x + 2, .y = r.y, .w = 22, .h = r.h }, ncol);
+        _ = font.drawTextCenteredY(cv, r.x + 26, r, txt, th.foreground);
         hits.network = r;
     }
+    {
+        var cbuf: [64]u8 = undefined;
+        const txt = if (a.cjk)
+            std.fmt.bufPrint(&cbuf, "CPU {d}%  内存 {d}%", .{ a.cpu_percent, a.mem_percent }) catch ""
+        else
+            std.fmt.bufPrint(&cbuf, "CPU {d}%  RAM {d}%", .{ a.cpu_percent, a.mem_percent }) catch "";
+        const tw = font.textWidth(txt) + chip_pad * 2;
+        rx -= tw + 4;
+        const r = Rect{ .x = rx, .y = by, .w = tw, .h = bh };
+        _ = font.drawTextCenteredY(cv, r.x + chip_pad, r, txt, th.muted);
+    }
 
-    // Clock centered
-    var cbuf: [64]u8 = undefined;
-    const ctext = status.formatClock(&cbuf, a.clock, a.show_seconds, a.clock_24h, a.cjk);
+    // Clock centered: weekday, date, time
+    var cbuf: [96]u8 = undefined;
+    const ctext = formatCenter(&cbuf, a.clock, a.show_seconds, a.clock_24h, a.cjk);
     const cw = font.textWidth(ctext);
     const cx = @divTrunc(W - cw, 2);
     _ = font.drawTextCenteredY(cv, cx, .{ .x = 0, .y = 0, .w = W, .h = H }, ctext, th.foreground);
@@ -233,4 +275,25 @@ pub fn draw(a: DrawArgs) Hits {
         font.drawTextCentered(cv, mr, a.message, th.warning);
     }
     return hits;
+}
+
+const weekdays_zh = [_][]const u8{ "周日", "周一", "周二", "周三", "周四", "周五", "周六" };
+const weekdays_en = [_][]const u8{ "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
+
+/// Center clock: "周六 12月26日 06:30" (Chinese) or "Sat Dec 26 06:30".
+pub fn formatCenter(buf: []u8, clk: status.Clock, seconds: bool, h24: bool, cjk: bool) []const u8 {
+    var hour = clk.hour;
+    var suffix: []const u8 = "";
+    if (!h24) {
+        suffix = if (hour < 12) " AM" else " PM";
+        hour = hour % 12;
+        if (hour == 0) hour = 12;
+    }
+    const wd = clk.weekday % 7;
+    if (cjk) {
+        if (seconds) return std.fmt.bufPrint(buf, "{s} {d}月{d}日 {d:0>2}:{d:0>2}:{d:0>2}{s}", .{ weekdays_zh[wd], clk.month, clk.day, hour, clk.minute, clk.second, suffix }) catch "";
+        return std.fmt.bufPrint(buf, "{s} {d}月{d}日 {d:0>2}:{d:0>2}{s}", .{ weekdays_zh[wd], clk.month, clk.day, hour, clk.minute, suffix }) catch "";
+    }
+    if (seconds) return std.fmt.bufPrint(buf, "{s} {d:0>2}-{d:0>2} {d:0>2}:{d:0>2}:{d:0>2}{s}", .{ weekdays_en[wd], clk.month, clk.day, hour, clk.minute, clk.second, suffix }) catch "";
+    return std.fmt.bufPrint(buf, "{s} {d:0>2}-{d:0>2} {d:0>2}:{d:0>2}{s}", .{ weekdays_en[wd], clk.month, clk.day, hour, clk.minute, suffix }) catch "";
 }

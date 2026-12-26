@@ -20,6 +20,8 @@ const store_mod = @import("notification/store.zig");
 const dbus_server = @import("notification/dbus.zig");
 const cc_ui = @import("control_center/view.zig");
 const control = @import("control_center/control.zig");
+const settings_ui = @import("settings/view.zig");
+const metrics = @import("panel/metrics.zig");
 
 pub const Rect = canvas_mod.Rect;
 pub const Canvas = canvas_mod.Canvas;
@@ -30,6 +32,7 @@ pub const tag_launcher: u32 = 2;
 pub const tag_control: u32 = 3;
 pub const tag_notifications: u32 = 4;
 pub const tag_toasts: u32 = 5;
+pub const tag_settings: u32 = 6;
 
 pub const Shell = struct {
     alloc: std.mem.Allocator,
@@ -49,6 +52,22 @@ pub const Shell = struct {
     apps: []desktop.App = &.{},
     launcher: launcher_mod.Launcher = .{},
     icon_cache: ?app_icons.Cache = null,
+    settings_surface: ?*wl.Surface = null,
+    settings_open: bool = false,
+    settings: settings_ui.State = .{},
+    settings_hits: settings_ui.Hits = .{},
+    open_settings_on_start: bool = false,
+    metrics: metrics.Sampler = .{},
+    scale: f32 = 1,
+    output_w: i32 = 0,
+    output_h: i32 = 0,
+    output_scale: i32 = 1,
+    config_path: [512]u8 = @splat(0),
+    config_path_len: usize = 0,
+    title_buf: [128]u8 = @splat(0),
+    title_len: usize = 0,
+    net_label: [64]u8 = @splat(0),
+    net_label_len: usize = 0,
     store: store_mod.Store,
     dbus: ?dbus_server.Server = null,
     cc: control.State = .{},
@@ -111,7 +130,27 @@ pub const Shell = struct {
 
     pub fn loadApps(self: *Shell) void {
         if (self.apps.len > 0) desktop.freeApps(self.alloc, self.apps);
-        self.apps = desktop.scan(self.alloc) catch &.{};
+        const scanned: []desktop.App = desktop.scan(self.alloc) catch &.{};
+        const list = self.alloc.alloc(desktop.App, scanned.len + 1) catch {
+            self.apps = scanned;
+            self.launcher.refilter(self.alloc, self.apps);
+            return;
+        };
+        const cjk = self.font.supportsCjk();
+        list[0] = .{
+            .id = self.alloc.dupe(u8, "azs-settings") catch &.{},
+            .name = self.alloc.dupe(u8, if (cjk) "系统设置" else "Settings") catch &.{},
+            .generic_name = self.alloc.dupe(u8, "Settings 设置") catch &.{},
+            .comment = self.alloc.dupe(u8, if (cjk) "AZRNOS 系统与设备设置" else "AZRNOS system & device settings") catch &.{},
+            .exec = self.alloc.dupe(u8, "") catch &.{},
+            .icon = self.alloc.dupe(u8, "preferences-system") catch &.{},
+            .categories = self.alloc.dupe(u8, "Settings") catch &.{},
+            .path = self.alloc.dupe(u8, "") catch &.{},
+            .file = self.alloc.dupe(u8, "") catch &.{},
+        };
+        @memcpy(list[1..], scanned);
+        if (scanned.len > 0) self.alloc.free(scanned);
+        self.apps = list;
         self.launcher.refilter(self.alloc, self.apps);
     }
 
@@ -125,7 +164,61 @@ pub const Shell = struct {
             self.workspaces = .{ .count = self.cfg.workspace_count, .active = self.workspaces.active, .known = false };
         }
         if (self.control_open) self.cc.refresh(self.alloc);
+        self.metrics.sample(self.alloc);
+        self.refreshTitle();
+        self.refreshNetworkLabel();
         self.last_status_ms = sys.monotonicMs();
+    }
+
+    fn refreshTitle(self: *Shell) void {
+        self.title_len = 0;
+        if (sys.getenv("NIRI_SOCKET") == null) return;
+        const out = sys.runCapture(self.alloc, &.{ "niri", "msg", "-j", "focused-window" }, 800) orelse return;
+        defer self.alloc.free(out);
+        const title_key = "\"title\":";
+        const i = std.mem.indexOf(u8, out, title_key) orelse return;
+        var rest: []const u8 = out[i + title_key.len ..];
+        rest = std.mem.trimStart(u8, rest, " ");
+        if (rest.len == 0 or rest[0] != '"') return;
+        rest = rest[1..];
+        var n: usize = 0;
+        var k: usize = 0;
+        while (k < rest.len and rest[k] != '"' and n < self.title_buf.len) {
+            if (rest[k] == '\\' and k + 1 < rest.len) k += 1;
+            self.title_buf[n] = rest[k];
+            n += 1;
+            k += 1;
+        }
+        self.title_len = n;
+    }
+
+    fn refreshNetworkLabel(self: *Shell) void {
+        self.net_label_len = 0;
+        const cjk = self.font.supportsCjk();
+        if (self.network.kind == .wifi) {
+            if (sys.runCapture(self.alloc, &.{ "nmcli", "-t", "-f", "ACTIVE,SSID", "dev", "wifi" }, 1500)) |out| {
+                defer self.alloc.free(out);
+                var lines = std.mem.splitScalar(u8, out, '\n');
+                while (lines.next()) |line| {
+                    if (std.mem.startsWith(u8, line, "yes:")) {
+                        const ssid = line[4..];
+                        const n = @min(ssid.len, self.net_label.len);
+                        @memcpy(self.net_label[0..n], ssid[0..n]);
+                        self.net_label_len = n;
+                        return;
+                    }
+                }
+            }
+        }
+        const txt: []const u8 = switch (self.network.kind) {
+            .offline => if (cjk) "未连接" else "offline",
+            .ethernet => self.network.iface(),
+            .wifi => "Wi-Fi",
+            .other => self.network.iface(),
+        };
+        const n = @min(txt.len, self.net_label.len);
+        @memcpy(self.net_label[0..n], txt[0..n]);
+        self.net_label_len = n;
     }
 
     pub fn setMessage(self: *Shell, msg: []const u8) void {
@@ -138,6 +231,131 @@ pub const Shell = struct {
     fn mark(self: *Shell, s: ?*wl.Surface) void {
         _ = self;
         if (s) |x| x.dirty = true;
+    }
+
+    pub fn setConfigPath(self: *Shell, path: []const u8) void {
+        const n = @min(path.len, self.config_path.len);
+        @memcpy(self.config_path[0..n], path[0..n]);
+        self.config_path_len = n;
+    }
+
+    fn saveConfig(self: *Shell, cfg_key: []const u8, value: []const u8) void {
+        if (self.config_path_len == 0) return;
+        config_mod.saveKey(self.alloc, self.config_path[0..self.config_path_len], cfg_key, value) catch {};
+    }
+
+    pub fn detectOutput(self: *Shell) void {
+        const client = self.client orelse return;
+        var w: i32 = 0;
+        var h: i32 = 0;
+        var sc: i32 = 1;
+        for (client.outputs.items) |o| {
+            if (o.width > w) {
+                w = o.width;
+                h = o.height;
+                sc = o.scale;
+            }
+        }
+        if (w == 0) {
+            if (self.panel) |ps| {
+                w = ps.width;
+                h = ps.height;
+            }
+        }
+        self.output_w = w;
+        self.output_h = h;
+        self.output_scale = sc;
+    }
+
+    pub fn px(self: *const Shell, v: i32) i32 {
+        return @intFromFloat(@round(@as(f32, @floatFromInt(v)) * self.scale));
+    }
+
+    fn logicalPointer(self: *const Shell, v: i32) i32 {
+        if (self.scale == 1) return v;
+        return @intFromFloat(@floor(@as(f32, @floatFromInt(v)) / self.scale));
+    }
+
+    /// Recomputes the effective scale and applies it to fonts, surfaces and sizes.
+    pub fn applyScale(self: *Shell) void {
+        const next = config_mod.effectiveScale(self.cfg.ui_scale, self.output_w, self.output_scale);
+        self.scale = next;
+        const fs: u32 = @intFromFloat(@round(@as(f32, @floatFromInt(self.cfg.font_size)) * next));
+        self.font.setSize(@max(6, fs));
+        self.font.ui_scale = next;
+        if (self.icon_cache) |*ic| ic.setSize(@max(8, self.px(app_icons.icon_size)));
+        if (self.client) |cl| {
+            cl.ui_scale = next;
+            for (cl.surfaces.items) |sf| sf.ui_scale = next;
+        }
+        self.applyPanelSize();
+        self.resizePopups();
+        if (self.client) |cl| cl.redrawAll();
+    }
+
+    fn applyPanelSize(self: *Shell) void {
+        const s = self.panel orelse return;
+        const h = self.px(self.cfg.bar_height);
+        c.zwlr_layer_surface_v1_set_size(s.layer_surface, 0, @intCast(h));
+        c.zwlr_layer_surface_v1_set_exclusive_zone(s.layer_surface, h);
+        c.wl_surface_commit(s.wl_surface);
+        s.dirty = true;
+    }
+
+    fn resizePopups(self: *Shell) void {
+        if (self.control_surface) |s| {
+            c.zwlr_layer_surface_v1_set_size(s.layer_surface, @intCast(self.px(cc_ui.width)), @intCast(self.px(cc_ui.height)));
+            c.wl_surface_commit(s.wl_surface);
+            s.dirty = true;
+        }
+        if (self.notif_surface) |s| {
+            c.zwlr_layer_surface_v1_set_size(s.layer_surface, @intCast(self.px(notif_ui.center_width)), @intCast(self.px(notif_ui.center_height)));
+            c.wl_surface_commit(s.wl_surface);
+            s.dirty = true;
+        }
+        if (self.toast_surface) |s| s.dirty = true;
+    }
+
+    pub fn closeSettings(self: *Shell) void {
+        if (!self.settings_open) return;
+        if (self.settings_surface) |s| self.client.?.destroySurface(s);
+        self.settings_surface = null;
+        self.settings_open = false;
+        self.mark(self.panel);
+    }
+
+    pub fn openSettings(self: *Shell, tab: settings_ui.Tab) void {
+        const client = self.client orelse return;
+        if (self.launcher_open) self.toggleLauncher();
+        self.closeControl();
+        self.closeNotifications();
+        self.settings.tab = tab;
+        self.settings.scroll = 0;
+        self.settings.confirm = .none;
+        if (self.settings_open) {
+            self.mark(self.settings_surface);
+            return;
+        }
+        self.settings.refresh(self.alloc);
+        self.settings.output_w = self.output_w;
+        self.settings.output_h = self.output_h;
+        self.settings.output_scale = self.output_scale;
+        self.settings_surface = client.createLayerSurface(tag_settings, .{
+            .layer = .overlay,
+            .anchor = wl.anchor_top | wl.anchor_bottom | wl.anchor_left | wl.anchor_right,
+            .exclusive_zone = -1,
+            .width = 0,
+            .height = 0,
+            .keyboard = .exclusive,
+            .namespace = "azs-settings",
+        }) catch return;
+        self.settings_surface.?.ui_scale = self.scale;
+        self.settings_open = true;
+        self.mark(self.panel);
+    }
+
+    pub fn toggleSettings(self: *Shell) void {
+        if (self.settings_open) self.closeSettings() else self.openSettings(.display);
     }
 
     // ---- surfaces ----
@@ -159,7 +377,10 @@ pub const Shell = struct {
             .exclusive_zone = self.cfg.bar_height,
             .namespace = "azs-panel",
         });
+        self.detectOutput();
+        self.applyScale();
         if (self.open_launcher_on_start) self.toggleLauncher();
+        if (self.open_settings_on_start) self.openSettings(.display);
     }
 
     pub fn toggleLauncher(self: *Shell) void {
@@ -172,6 +393,7 @@ pub const Shell = struct {
         }
         self.closeControl();
         self.closeNotifications();
+        self.closeSettings();
         self.loadApps();
         self.launcher.input.clear();
         self.launcher.refilter(self.alloc, self.apps);
@@ -208,8 +430,8 @@ pub const Shell = struct {
         self.control_surface = client.createLayerSurface(tag_control, .{
             .layer = .overlay,
             .anchor = wl.anchor_top | wl.anchor_right,
-            .width = cc_ui.width,
-            .height = cc_ui.height,
+            .width = self.px(cc_ui.width),
+            .height = self.px(cc_ui.height),
             .keyboard = .on_demand,
             .margin_top = 6,
             .margin_right = 6,
@@ -235,8 +457,8 @@ pub const Shell = struct {
         self.notif_surface = client.createLayerSurface(tag_notifications, .{
             .layer = .overlay,
             .anchor = wl.anchor_top | wl.anchor_right,
-            .width = notif_ui.center_width,
-            .height = notif_ui.center_height,
+            .width = self.px(notif_ui.center_width),
+            .height = self.px(notif_ui.center_height),
             .keyboard = .on_demand,
             .margin_top = 6,
             .margin_right = 6,
@@ -261,7 +483,7 @@ pub const Shell = struct {
         const h = n * notif_ui.toast_height + (n - 1) * 8;
         if (self.toast_surface) |s| {
             if (s.height != h) {
-                c.zwlr_layer_surface_v1_set_size(s.layer_surface, notif_ui.toast_width, @intCast(h));
+                c.zwlr_layer_surface_v1_set_size(s.layer_surface, @intCast(self.px(notif_ui.toast_width)), @intCast(self.px(h)));
                 c.wl_surface_commit(s.wl_surface);
             }
             s.dirty = true;
@@ -270,8 +492,8 @@ pub const Shell = struct {
         self.toast_surface = client.createLayerSurface(tag_toasts, .{
             .layer = .overlay,
             .anchor = wl.anchor_top | wl.anchor_right,
-            .width = notif_ui.toast_width,
-            .height = h,
+            .width = self.px(notif_ui.toast_width),
+            .height = self.px(h),
             .margin_top = 6,
             .margin_right = 6,
             .namespace = "azs-toast",
@@ -319,11 +541,32 @@ pub const Shell = struct {
                     .notif_open = self.notif_open,
                     .hover = self.hover_panel,
                     .message = msg,
+                    .cpu_percent = self.metrics.cpu,
+                    .mem_percent = self.metrics.mem.usedPercent(),
+                    .window_title = self.title_buf[0..self.title_len],
+                    .network_label = self.net_label[0..self.net_label_len],
+                    .settings_open = self.settings_open,
+                });
+            },
+            tag_settings => {
+                self.settings_hits = settings_ui.draw(.{
+                    .cv = cv,
+                    .font = &self.font,
+                    .theme = &self.theme,
+                    .state = &self.settings,
+                    .cjk = cjk,
+                    .scale_setting = self.cfg.ui_scale,
+                    .effective_scale = self.scale,
+                    .bar_height = self.cfg.bar_height,
+                    .volume = self.volume,
                 });
             },
             tag_launcher => {
                 self.launcher.hover = self.hover_launcher;
-                if (self.icon_cache == null) self.icon_cache = app_icons.Cache.init(self.alloc);
+                if (self.icon_cache == null) {
+                    self.icon_cache = app_icons.Cache.init(self.alloc);
+                    self.icon_cache.?.setSize(@max(8, self.px(app_icons.icon_size)));
+                }
                 if (self.icon_cache) |*ic| self.launcher.icon_cache = ic;
                 self.launcher.drawOverlay(self.alloc, cv, &self.font, &self.theme, self.apps, self.cfg.launcher_width);
             },
@@ -350,8 +593,10 @@ pub const Shell = struct {
 
     // ---- input ----
 
-    pub fn pointerMotion(ctx: *anyopaque, tag: u32, x: i32, y: i32) void {
+    pub fn pointerMotion(ctx: *anyopaque, tag: u32, px_: i32, py_: i32) void {
         const self: *Shell = @ptrCast(@alignCast(ctx));
+        const x = self.logicalPointer(px_);
+        const y = self.logicalPointer(py_);
         switch (tag) {
             tag_panel => {
                 const t = self.panel_hits.hit(x, y);
@@ -366,6 +611,13 @@ pub const Shell = struct {
                     self.hover_launcher = idx;
                     if (idx) |i| self.launcher.list.selected = i;
                     self.mark(self.launcher_surface);
+                }
+            },
+            tag_settings => {
+                const t = self.settings_hits.hit(x, y);
+                if (!std.meta.eql(t, self.settings.hover)) {
+                    self.settings.hover = t;
+                    self.mark(self.settings_surface);
                 }
             },
             tag_control => {
@@ -412,7 +664,11 @@ pub const Shell = struct {
     pub fn pointerAxis(ctx: *anyopaque, tag: u32, dy: f64) void {
         const self: *Shell = @ptrCast(@alignCast(ctx));
         const dir: i32 = if (dy > 0) 1 else if (dy < 0) -1 else 0;
-        if (tag == tag_launcher) {
+        if (tag == tag_settings) {
+            const dir2: i32 = if (dy > 0) 1 else if (dy < 0) -1 else 0;
+            self.settings.scroll = std.math.clamp(self.settings.scroll + dir2 * 30, 0, 400);
+            self.mark(self.settings_surface);
+        } else if (tag == tag_launcher) {
             self.launcher.wheel(dy);
             self.hover_launcher = null;
             self.mark(self.launcher_surface);
@@ -430,8 +686,10 @@ pub const Shell = struct {
         }
     }
 
-    pub fn pointerButton(ctx: *anyopaque, tag: u32, x: i32, y: i32, button: wl.Button, pressed: bool) void {
+    pub fn pointerButton(ctx: *anyopaque, tag: u32, px_: i32, py_: i32, button: wl.Button, pressed: bool) void {
         const self: *Shell = @ptrCast(@alignCast(ctx));
+        const x = self.logicalPointer(px_);
+        const y = self.logicalPointer(py_);
         if (!pressed) return;
         switch (tag) {
             tag_panel => {
@@ -439,6 +697,8 @@ pub const Shell = struct {
                 switch (t) {
                     .launcher => self.toggleLauncher(),
                     .control => self.toggleControl(),
+                    .settings => self.toggleSettings(),
+                    .power => self.openSettings(.power),
                     .notifications => self.toggleNotifications(),
                     .volume => {
                         if (button == .right or button == .middle) {
@@ -474,6 +734,7 @@ pub const Shell = struct {
                     self.activateLauncher();
                 }
             },
+            tag_settings => self.clickSettings(x, y, button),
             tag_control => self.clickControl(x, y),
             tag_notifications => self.clickNotifications(x, y),
             tag_toasts => {
@@ -486,6 +747,105 @@ pub const Shell = struct {
             },
             else => {},
         }
+    }
+
+    fn clickSettings(self: *Shell, x: i32, y: i32, button: wl.Button) void {
+        if (button != .left) return;
+        if (!self.settings_hits.panel.contains(x, y)) {
+            self.closeSettings();
+            return;
+        }
+        const act = self.settings_hits.hit(x, y);
+        const a = self.alloc;
+        switch (act) {
+            .tab => |t| {
+                self.settings.tab = t;
+                self.settings.scroll = 0;
+                self.settings.confirm = .none;
+            },
+            .scale_auto => {
+                self.cfg.ui_scale = 0;
+                self.saveConfig("ui_scale", "auto");
+                self.applyScale();
+            },
+            .scale => |k| {
+                const v: f32 = switch (k) {
+                    1 => 1.0,
+                    2 => 1.5,
+                    else => 2.0,
+                };
+                self.cfg.ui_scale = v;
+                self.saveConfig("ui_scale", switch (k) {
+                    1 => "1.0",
+                    2 => "1.5",
+                    else => "2.0",
+                });
+                self.applyScale();
+            },
+            .bar => |h| {
+                self.cfg.bar_height = h;
+                var buf: [8]u8 = undefined;
+                self.saveConfig("bar_height", std.fmt.bufPrint(&buf, "{d}", .{h}) catch "36");
+                self.applyPanelSize();
+            },
+            .theme_dark, .theme_light => {
+                const dark = act == .theme_dark;
+                self.theme = theme_mod.Theme.resolve(if (dark) .dark else .light, status.now().hour);
+                self.theme.corner_radius = self.cfg.corner_radius;
+                self.theme.corner_radius_small = @min(self.cfg.corner_radius, 7);
+                if (self.cfg.accent) |ac| self.theme.setAccent(ac);
+                self.theme_mode = self.theme.mode;
+                self.cfg.theme = self.theme.mode;
+                self.saveConfig("theme", if (dark) "dark" else "light");
+                if (self.client) |cl| cl.redrawAll();
+            },
+            .wifi_toggle => {
+                const on = self.settings.wifi != .on;
+                if (sys.runCapture(a, &.{ "nmcli", "radio", "wifi", if (on) "on" else "off" }, 2000)) |o| a.free(o);
+                self.settings.refresh(a);
+            },
+            .bt_toggle => {
+                const on = self.settings.bt != .on;
+                if (sys.runCapture(a, &.{ "bluetoothctl", "power", if (on) "on" else "off" }, 2000)) |o| a.free(o);
+                self.settings.refresh(a);
+            },
+            .sink => |k| {
+                if (k < self.settings.sinks.len) {
+                    @import("settings/model.zig").setDefaultSink(a, self.settings.audio_backend, &self.settings.sinks.items[k]);
+                    self.settings.audio_backend = @import("settings/model.zig").readSinks(a, &self.settings.sinks);
+                    self.volume = status.readVolume(a);
+                }
+            },
+            .volume_down => _ = control.volumeStep(a, false),
+            .volume_up => _ = control.volumeStep(a, true),
+            .volume_mute => _ = control.volumeToggleMute(a),
+            .volume_slider => {
+                const v = widgets.Slider.valueAt(self.settings_hits.volume_slider, x);
+                _ = control.volumeSet(a, v);
+            },
+            .suspend_ => _ = control.sessionAction(a, .suspend_),
+            .logout => {
+                _ = control.sessionAction(a, .logout);
+                self.running = false;
+            },
+            .reboot, .poweroff => {
+                const now = sys.monotonicMs();
+                if (std.meta.eql(self.settings.confirm, act) and now < self.settings.confirm_until) {
+                    const cmd: []const []const u8 = if (act == .reboot) &.{ "systemctl", "reboot" } else &.{ "systemctl", "poweroff" };
+                    if (sys.runCapture(a, cmd, 3000)) |o| a.free(o);
+                    self.settings.confirm = .none;
+                } else {
+                    self.settings.confirm = act;
+                    self.settings.confirm_until = now + 4000;
+                }
+            },
+            .close, .none => {},
+        }
+        if (act == .volume_down or act == .volume_up or act == .volume_mute or act == .volume_slider) {
+            self.volume = status.readVolume(a);
+        }
+        self.mark(self.settings_surface);
+        self.mark(self.panel);
     }
 
     fn clickControl(self: *Shell, x: i32, y: i32) void {
@@ -526,6 +886,7 @@ pub const Shell = struct {
                     if (sys.runCapture(a, &.{ "wlsunset", "-T", "3500" }, 500)) |o| a.free(o) else self.setMessage("install wlsunset for night light");
                 }
             },
+            .settings => self.openSettings(.display),
             .lock => _ = control.sessionAction(a, .lock),
             .suspend_ => _ = control.sessionAction(a, .suspend_),
             .logout => _ = control.sessionAction(a, .logout),
@@ -558,6 +919,12 @@ pub const Shell = struct {
         } else {
             const sel = @min(self.launcher.list.selected, self.launcher.matches.len - 1);
             const app = &self.apps[self.launcher.matches[sel].index];
+            if (std.mem.eql(u8, app.id, "azs-settings")) {
+                if (self.launcher_open) self.toggleLauncher();
+                self.openSettings(.display);
+                self.mark(self.panel);
+                return;
+            }
             launch.launch(self.alloc, app, self.cfg.terminalCmd()) catch |e| {
                 var buf: [96]u8 = undefined;
                 self.setMessage(std.fmt.bufPrint(&buf, "launch failed: {s}", .{@errorName(e)}) catch "launch failed");
@@ -613,6 +980,7 @@ pub const Shell = struct {
             return;
         }
         if (keysym == K.Escape) {
+            if (tag == tag_settings) self.closeSettings();
             if (tag == tag_control) self.closeControl();
             if (tag == tag_notifications) self.closeNotifications();
         }
@@ -634,6 +1002,10 @@ pub const Shell = struct {
                 self.notif_open = false;
             },
             tag_toasts => self.toast_surface = null,
+            tag_settings => {
+                self.settings_surface = null;
+                self.settings_open = false;
+            },
             else => self.running = false,
         }
     }

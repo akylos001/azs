@@ -10,7 +10,7 @@ const control = @import("control.zig");
 pub const Rect = canvas_mod.Rect;
 
 pub const width: i32 = 360;
-pub const height: i32 = 470;
+pub const height: i32 = 516;
 
 pub const Target = enum {
     none,
@@ -29,6 +29,7 @@ pub const Target = enum {
     lock,
     suspend_,
     logout,
+    settings,
 };
 
 pub const Hits = struct {
@@ -152,6 +153,9 @@ pub fn draw(a: DrawArgs) Hits {
         "Battery: not present";
     _ = font.drawTextCenteredY(cv, pad, .{ .x = pad, .y = y, .w = width - 2 * pad, .h = 24 }, bat, th.muted);
     y += 36;
+
+    button(a, &hits, .settings, .{ .x = pad, .y = y, .w = width - 2 * pad, .h = 36 }, if (a.cjk) "系统设置" else "System Settings", false);
+    y += 46;
 
     // Session actions
     const bw = @divTrunc(width - 2 * pad - 2 * gap, 3);

@@ -39,6 +39,7 @@ const Options = struct {
     theme: ?theme_mod.Mode = null,
     check: bool = false,
     launcher: bool = false,
+    settings: bool = false,
     preview: ?[]const u8 = null,
 };
 
@@ -102,6 +103,8 @@ pub fn main(init: std.process.Init) !void {
             };
         } else if (std.mem.eql(u8, a, "--check")) {
             opts.check = true;
+        } else if (std.mem.eql(u8, a, "--settings")) {
+            opts.settings = true;
         } else if (std.mem.eql(u8, a, "--launcher")) {
             opts.launcher = true;
         } else if (std.mem.eql(u8, a, "--preview")) {
@@ -141,6 +144,8 @@ pub fn main(init: std.process.Init) !void {
     var sh = shell_mod.Shell.init(alloc, cfg, opts.theme);
     defer sh.deinit();
     sh.open_launcher_on_start = opts.launcher;
+    sh.open_settings_on_start = opts.settings;
+    if (cfg_path) |p| sh.setConfigPath(p);
 
     if (opts.preview) |dir| {
         try runPreview(alloc, &sh, dir);
@@ -176,6 +181,12 @@ fn runShell(alloc: std.mem.Allocator, sh: *shell_mod.Shell) !void {
     if (!sh.dbus.?.owned) std.log.warn("org.freedesktop.Notifications is owned by another daemon; using internal notification store only", .{});
     sh.loadApps();
     sh.refreshStatus();
+    if (sys.getenv("AZS_PREVIEW_WIDTH")) |pw| {
+        const w = std.fmt.parseInt(i32, pw, 10) catch 1920;
+        sh.output_w = w;
+        sh.output_h = @divTrunc(w * 9, 16);
+        sh.applyScale();
+    }
     try sh.setupSurfaces();
 
     _ = signal(2, onSignal); // SIGINT
@@ -303,7 +314,7 @@ fn runCheck(alloc: std.mem.Allocator, cfg: *const config_mod.Config, cfg_path: ?
 fn renderTo(sh: *shell_mod.Shell, tag: u32, w: i32, h: i32, path: []const u8) !void {
     const px = try sh.alloc.alloc(canvas_mod.Color, @intCast(w * h));
     defer sh.alloc.free(px);
-    var cv = canvas_mod.Canvas.init(px, w, h);
+    var cv = canvas_mod.Canvas.initScaled(px, w, h, sh.scale);
     cv.clear(0x00000000);
     shell_mod.Shell.draw(sh, tag, &cv);
     try cv.writePpm(sh.alloc, path, sh.theme.background);
@@ -314,6 +325,12 @@ fn runPreview(alloc: std.mem.Allocator, sh: *shell_mod.Shell, dir: []const u8) !
     sys.mkdirP(dir);
     sh.loadApps();
     sh.refreshStatus();
+    if (sys.getenv("AZS_PREVIEW_WIDTH")) |pw| {
+        const w = std.fmt.parseInt(i32, pw, 10) catch 1920;
+        sh.output_w = w;
+        sh.output_h = @divTrunc(w * 9, 16);
+        sh.applyScale();
+    }
     sh.cc.refresh(alloc);
     const now = sys.monotonicMs();
     _ = try sh.store.notify("AZS", 0, "欢迎使用 AZRNOS Shell", "Notifications follow the freedesktop.org spec.", .normal, -1, now);
@@ -322,9 +339,13 @@ fn runPreview(alloc: std.mem.Allocator, sh: *shell_mod.Shell, dir: []const u8) !
     var buf: [1024]u8 = undefined;
     writeOut("AZS preview ({s} theme):\n", .{sh.theme.mode.name()});
     try renderTo(sh, shell_mod.tag_wallpaper, 960, 540, try std.fmt.bufPrint(&buf, "{s}/wallpaper.ppm", .{dir}));
-    try renderTo(sh, shell_mod.tag_panel, 1280, sh.cfg.bar_height, try std.fmt.bufPrint(&buf, "{s}/panel.ppm", .{dir}));
-    try renderTo(sh, shell_mod.tag_launcher, sh.cfg.launcher_width, @import("launcher/launcher.zig").heightFor(8), try std.fmt.bufPrint(&buf, "{s}/launcher.ppm", .{dir}));
-    try renderTo(sh, shell_mod.tag_control, @import("control_center/view.zig").width, @import("control_center/view.zig").height, try std.fmt.bufPrint(&buf, "{s}/control_center.ppm", .{dir}));
+    try renderTo(sh, shell_mod.tag_panel, sh.px(1280), sh.px(sh.cfg.bar_height), try std.fmt.bufPrint(&buf, "{s}/panel.ppm", .{dir}));
+    try renderTo(sh, shell_mod.tag_launcher, sh.px(1280), sh.px(720), try std.fmt.bufPrint(&buf, "{s}/launcher.ppm", .{dir}));
+    try renderTo(sh, shell_mod.tag_control, sh.px(@import("control_center/view.zig").width), sh.px(@import("control_center/view.zig").height), try std.fmt.bufPrint(&buf, "{s}/control_center.ppm", .{dir}));
     try renderTo(sh, shell_mod.tag_notifications, @import("notification/view.zig").center_width, @import("notification/view.zig").center_height, try std.fmt.bufPrint(&buf, "{s}/notifications.ppm", .{dir}));
+    sh.settings.refresh(alloc);
+    sh.settings.output_w = 3840;
+    sh.settings.output_h = 2160;
+    try renderTo(sh, shell_mod.tag_settings, sh.px(1280), sh.px(720), try std.fmt.bufPrint(&buf, "{s}/settings.ppm", .{dir}));
     try renderTo(sh, shell_mod.tag_toasts, @import("notification/view.zig").toast_width, 3 * @import("notification/view.zig").toast_height + 16, try std.fmt.bufPrint(&buf, "{s}/toasts.ppm", .{dir}));
 }

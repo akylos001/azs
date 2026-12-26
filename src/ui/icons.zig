@@ -21,15 +21,22 @@ pub const Icon = enum {
     power,
     minus,
     plus,
+    gear,
+    settings,
 };
 
 fn put(cv: *Canvas, x: i32, y: i32, col: Color, cov: u8) void {
     if (cov == 0) return;
-    cv.blendCoverage(x, y, col, cov);
+    cv.blendCoveragePhysical(x, y, col, cov);
 }
 
 /// Anti-aliased line with the given thickness (in pixels).
-pub fn line(cv: *Canvas, x0f: f32, y0f: f32, x1f: f32, y1f: f32, thickness: f32, col: Color) void {
+pub fn line(cv: *Canvas, lx0: f32, ly0: f32, lx1: f32, ly1: f32, lt: f32, col: Color) void {
+    const x0f = cv.toPhysF(lx0);
+    const y0f = cv.toPhysF(ly0);
+    const x1f = cv.toPhysF(lx1);
+    const y1f = cv.toPhysF(ly1);
+    const thickness = lt * cv.scale;
     const pad = thickness / 2 + 1.5;
     const minx: i32 = @intFromFloat(@floor(@min(x0f, x1f) - pad));
     const maxx: i32 = @intFromFloat(@ceil(@max(x0f, x1f) + pad));
@@ -61,7 +68,11 @@ pub fn ring(cv: *Canvas, cxf: f32, cyf: f32, radius: f32, thickness: f32, col: C
 }
 
 /// Anti-aliased arc. Angles in radians, 0 = right, increasing clockwise (screen y down).
-pub fn arc(cv: *Canvas, cxf: f32, cyf: f32, radius: f32, thickness: f32, col: Color, a0: f32, a1: f32) void {
+pub fn arc(cv: *Canvas, lcx: f32, lcy: f32, lr: f32, lt: f32, col: Color, a0: f32, a1: f32) void {
+    const cxf = cv.toPhysF(lcx);
+    const cyf = cv.toPhysF(lcy);
+    const radius = lr * cv.scale;
+    const thickness = lt * cv.scale;
     const pad = radius + thickness / 2 + 1.5;
     const minx: i32 = @intFromFloat(@floor(cxf - pad));
     const maxx: i32 = @intFromFloat(@ceil(cxf + pad));
@@ -95,7 +106,10 @@ fn angleDist(a: f32, b: f32) f32 {
     return d;
 }
 
-fn dot(cv: *Canvas, cxf: f32, cyf: f32, radius: f32, col: Color) void {
+fn dot(cv: *Canvas, lcx: f32, lcy: f32, lr: f32, col: Color) void {
+    const cxf = cv.toPhysF(lcx);
+    const cyf = cv.toPhysF(lcy);
+    const radius = lr * cv.scale;
     const minx: i32 = @intFromFloat(@floor(cxf - radius - 1.5));
     const maxx: i32 = @intFromFloat(@ceil(cxf + radius + 1.5));
     const miny: i32 = @intFromFloat(@floor(cyf - radius - 1.5));
@@ -192,6 +206,17 @@ pub fn draw(cv: *Canvas, icon: Icon, r: Rect, col: Color) void {
             arc(cv, cx, cy + 0.8, 6.5, t, col, -std.math.pi * 0.38, std.math.pi * 1.38);
             line(cv, cx, cy - 8, cx, cy - 1, t + 0.2, col);
         },
+        .gear, .settings => {
+            ring(cv, cx, cy, 4.6, t, col);
+            var k: i32 = 0;
+            while (k < 8) : (k += 1) {
+                const a = @as(f32, @floatFromInt(k)) * std.math.pi / 4.0;
+                const c0 = @cos(a);
+                const s0 = @sin(a);
+                line(cv, cx + c0 * 5.6, cy + s0 * 5.6, cx + c0 * 7.8, cy + s0 * 7.8, 2.2, col);
+            }
+            dot(cv, cx, cy, 1.6, col);
+        },
         .minus => line(cv, cx - 5, cy, cx + 5, cy, 2.0, col),
         .plus => {
             line(cv, cx - 5, cy, cx + 5, cy, 2.0, col);
@@ -236,7 +261,7 @@ test "icons draw without panicking" {
     const px = try alloc.alloc(Color, 32 * 32);
     defer alloc.free(px);
     var cv = Canvas.init(px, 32, 32);
-    const all = [_]Icon{ .launcher, .bell, .sliders, .wifi, .ethernet, .offline, .speaker, .speaker_muted, .battery, .search, .power, .minus, .plus };
+    const all = [_]Icon{ .launcher, .bell, .sliders, .wifi, .ethernet, .offline, .speaker, .speaker_muted, .battery, .search, .power, .minus, .plus, .gear };
     for (all) |ic| {
         cv.clear(0);
         draw(&cv, ic, .{ .x = 0, .y = 0, .w = 32, .h = 32 }, 0xFFFFFFFF);

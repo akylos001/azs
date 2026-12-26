@@ -20,6 +20,11 @@ pub const Config = struct {
     terminal_len: usize = 0,
     launcher_width: i32 = 560,
     notification_timeout_ms: i64 = 6000,
+    /// 0 means auto; otherwise an explicit scale such as 1.0, 1.25, 1.5, 2.0.
+    ui_scale: f32 = 0,
+    /// Path this config was loaded from (for saving).
+    path: [512]u8 = @splat(0),
+    path_len: usize = 0,
 
     pub fn fontFamily(self: *const Config) []const u8 {
         if (self.font_family_len == 0) return "sans-serif";
@@ -126,6 +131,13 @@ pub fn parse(text: []const u8, cfg: *Config) ParseReport {
                 break :blk @divTrunc(cfg.notification_timeout_ms, 1000);
             };
             cfg.notification_timeout_ms = std.math.clamp(secs, 1, 120) * 1000;
+        } else if (std.mem.eql(u8, key, "ui_scale") or std.mem.eql(u8, key, "scale")) {
+            if (std.ascii.eqlIgnoreCase(val, "auto")) {
+                cfg.ui_scale = 0;
+            } else {
+                const v = std.fmt.parseFloat(f32, val) catch -1;
+                if (v >= 0.5 and v <= 4) cfg.ui_scale = v else rep.bad_values += 1;
+            }
         } else {
             rep.unknown_keys += 1;
         }
@@ -136,11 +148,19 @@ pub fn parse(text: []const u8, cfg: *Config) ParseReport {
 
 /// Default config path: $XDG_CONFIG_HOME/azs/config or ~/.config/azs/config.
 pub fn defaultPath(buf: []u8) ?[]const u8 {
-    if (sys.getenv("XDG_CONFIG_HOME")) |x| {
-        return std.fmt.bufPrint(buf, "{s}/azs/config", .{x}) catch null;
-    }
-    const home = sys.getenv("HOME") orelse return null;
-    return std.fmt.bufPrint(buf, "{s}/.config/azs/config", .{home}) catch null;
+    var alt: [512]u8 = undefined;
+    const dir: []const u8 = if (sys.getenv("XDG_CONFIG_HOME")) |x| x else blk: {
+        const home = sys.getenv("HOME") orelse return null;
+        break :blk std.fmt.bufPrint(&alt, "{s}/.config", .{home}) catch return null;
+    };
+    var probe: [512]u8 = undefined;
+    if (std.fmt.bufPrint(&probe, "{s}/azs/azs.conf", .{dir})) |cand| {
+        if (sys.exists(cand)) return std.fmt.bufPrint(buf, "{s}", .{cand}) catch null;
+    } else |_| {}
+    if (std.fmt.bufPrint(&probe, "{s}/azs/config", .{dir})) |cand| {
+        if (sys.exists(cand)) return std.fmt.bufPrint(buf, "{s}", .{cand}) catch null;
+    } else |_| {}
+    return std.fmt.bufPrint(buf, "{s}/azs/azs.conf", .{dir}) catch null;
 }
 
 pub const LoadResult = struct {
@@ -177,3 +197,88 @@ pub const default_config_text =
     \\# terminal = foot
     \\
 ;
+
+/// Effective UI scale. `explicit` is the configured value (0 = auto).
+/// Auto: output width >= 3000 -> 2.0, >= 2200 -> 1.5, otherwise 1.0;
+/// a wl_output scale greater than 1 wins if it is larger.
+pub fn effectiveScale(explicit: f32, output_width: i32, output_scale: i32) f32 {
+    if (explicit > 0) return std.math.clamp(explicit, 0.5, 4);
+    var s: f32 = 1.0;
+    if (output_width >= 3000) {
+        s = 2.0;
+    } else if (output_width >= 2200) {
+        s = 1.5;
+    }
+    // wl_output scale means the compositor already enlarges buffers, so the
+    // scale we apply ourselves is relative to the compositor's logical pixels.
+    if (output_scale > 1) {
+        const os: f32 = @floatFromInt(output_scale);
+        s = @max(s / os, 1.0);
+        if (s < os and @divTrunc(output_width, output_scale) < 2200 and output_width < 3000) s = 1.0;
+    }
+    return s;
+}
+
+fn replaceOrAppend(alloc: std.mem.Allocator, text: []const u8, key: []const u8, value: []const u8) ![]u8 {
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(alloc);
+    var found = false;
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    var first = true;
+    while (lines.next()) |line| {
+        if (!first) try out.append(alloc, '\n');
+        first = false;
+        const t = std.mem.trim(u8, line, " \t\r");
+        var matched = false;
+        if (t.len > 0 and t[0] != '#' and t[0] != ';') {
+            if (std.mem.indexOfScalar(u8, t, '=')) |eq| {
+                if (std.mem.eql(u8, std.mem.trim(u8, t[0..eq], " \t"), key)) matched = true;
+            }
+        }
+        if (matched and !found) {
+            found = true;
+            try out.appendSlice(alloc, key);
+            try out.appendSlice(alloc, " = ");
+            try out.appendSlice(alloc, value);
+        } else if (!matched) {
+            try out.appendSlice(alloc, line);
+        } else {
+            // duplicate key: drop it
+            if (out.items.len > 0 and out.items[out.items.len - 1] == '\n') _ = out.pop();
+        }
+    }
+    if (!found) {
+        if (out.items.len > 0 and out.items[out.items.len - 1] != '\n') try out.append(alloc, '\n');
+        try out.appendSlice(alloc, key);
+        try out.appendSlice(alloc, " = ");
+        try out.appendSlice(alloc, value);
+        try out.append(alloc, '\n');
+    }
+    return out.toOwnedSlice(alloc);
+}
+
+/// Updates `key = value` in the config file at `path`, preserving other lines.
+pub fn saveKey(alloc: std.mem.Allocator, path: []const u8, key: []const u8, value: []const u8) !void {
+    const old = sys.readFile(alloc, path, 1 << 20) catch |e| switch (e) {
+        error.FileNotFound => try alloc.dupe(u8, ""),
+        else => return e,
+    };
+    defer alloc.free(old);
+    const updated = try replaceOrAppend(alloc, old, key, value);
+    defer alloc.free(updated);
+    // ensure parent directory exists
+    if (std.mem.lastIndexOfScalar(u8, path, '/')) |slash| {
+        const dir = try alloc.dupeSentinel(u8, path[0..slash], 0);
+        defer alloc.free(dir);
+        _ = sys.c.mkdir(dir.ptr, 0o755);
+        if (slash > 0) {
+            if (std.mem.lastIndexOfScalar(u8, path[0..slash], '/')) |s2| {
+                const parent = try alloc.dupeSentinel(u8, path[0..s2], 0);
+                defer alloc.free(parent);
+                _ = sys.c.mkdir(parent.ptr, 0o755);
+                _ = sys.c.mkdir(dir.ptr, 0o755);
+            }
+        }
+    }
+    try sys.writeFile(path, updated);
+}

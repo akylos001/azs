@@ -21,6 +21,7 @@ pub const Image = struct {
 pub const Cache = struct {
     alloc: std.mem.Allocator,
     map: std.StringHashMap(?Image),
+    size: i32 = icon_size,
 
     pub fn init(alloc: std.mem.Allocator) Cache {
         return .{ .alloc = alloc, .map = std.StringHashMap(?Image).init(alloc) };
@@ -35,6 +36,22 @@ pub const Cache = struct {
         self.map.deinit();
     }
 
+    pub fn clear(self: *Cache) void {
+        var it = self.map.iterator();
+        while (it.next()) |e| {
+            self.alloc.free(e.key_ptr.*);
+            if (e.value_ptr.*) |img| self.alloc.free(img.rgba);
+        }
+        self.map.clearRetainingCapacity();
+    }
+
+    /// Changes the decoded icon size (physical pixels); clears the cache.
+    pub fn setSize(self: *Cache, size: i32) void {
+        if (size == self.size) return;
+        self.clear();
+        self.size = size;
+    }
+
     /// Returns a scaled icon for the desktop `Icon=` value, or null when no PNG exists.
     pub fn get(self: *Cache, icon: []const u8) ?*const Image {
         if (icon.len == 0) return null;
@@ -47,7 +64,7 @@ pub const Cache = struct {
             defer self.alloc.free(path);
             if (decodePng(self.alloc, path)) |src| {
                 defer self.alloc.free(src.rgba);
-                loaded = scale(self.alloc, src, icon_size) catch null;
+                loaded = scale(self.alloc, src, self.size) catch null;
             }
         }
         const key = self.alloc.dupe(u8, icon) catch return null;
@@ -226,7 +243,7 @@ pub fn blit(cv: *Canvas, img: *const Image, x: i32, y: i32) void {
             const a = img.rgba[i + 3];
             if (a == 0) continue;
             const col: canvas_mod.Color = (@as(u32, a) << 24) | (@as(u32, img.rgba[i]) << 16) | (@as(u32, img.rgba[i + 1]) << 8) | @as(u32, img.rgba[i + 2]);
-            cv.blendCoverage(x + ix, y + iy, col, a);
+            cv.blendCoveragePhysical(cv.toPhys(x) + ix, cv.toPhys(y) + iy, col, a);
         }
     }
 }

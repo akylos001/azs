@@ -56,6 +56,7 @@ pub const Surface = struct {
     configured: bool = false,
     dirty: bool = true,
     mapped: bool = false,
+    ui_scale: f32 = 1,
     buffers: [2]Buffer = .{ .{}, .{} },
     pixels: []canvas_mod.Color = &.{},
 
@@ -107,7 +108,7 @@ pub const Surface = struct {
             std.log.err("cannot create shm buffer: {s}", .{@errorName(e)});
             return;
         };
-        var cv = canvas_mod.Canvas.init(self.pixels, self.width, self.height);
+        var cv = canvas_mod.Canvas.initScaled(self.pixels, self.width, self.height, self.ui_scale);
         cv.clear(0x00000000);
         self.client.events.draw(self.client.events.ctx, self.tag, &cv);
         const dst = std.mem.bytesAsSlice(u32, b.data[0..@intCast(self.width * self.height * 4)]);
@@ -161,6 +162,8 @@ pub const OutputInfo = struct {
     output: *c.wl_output,
     name: u32,
     scale: i32 = 1,
+    width: i32 = 0,
+    height: i32 = 0,
 };
 
 pub const Client = struct {
@@ -176,6 +179,7 @@ pub const Client = struct {
     pointer: ?*c.wl_pointer = null,
     keyboard: ?*c.wl_keyboard = null,
     outputs: std.ArrayList(OutputInfo) = .empty,
+    ui_scale: f32 = 1,
     surfaces: std.ArrayList(*Surface) = .empty,
     argb_supported: bool = false,
 
@@ -238,7 +242,7 @@ pub const Client = struct {
         const wl_surface = c.wl_compositor_create_surface(self.compositor) orelse return error.SurfaceFailed;
         const ls = c.zwlr_layer_shell_v1_get_layer_surface(self.layer_shell, wl_surface, opts.output, @backingInt(opts.layer), opts.namespace) orelse return error.LayerSurfaceFailed;
         const s = try self.alloc.create(Surface);
-        s.* = .{ .client = self, .tag = tag, .wl_surface = wl_surface, .layer_surface = ls, .width = opts.width, .height = opts.height, .mapped = true };
+        s.* = .{ .client = self, .tag = tag, .ui_scale = self.ui_scale, .wl_surface = wl_surface, .layer_surface = ls, .width = opts.width, .height = opts.height, .mapped = true };
         _ = c.zwlr_layer_surface_v1_add_listener(ls, &layer_listener, s);
         c.zwlr_layer_surface_v1_set_size(ls, @intCast(@max(0, opts.width)), @intCast(@max(0, opts.height)));
         c.zwlr_layer_surface_v1_set_anchor(ls, opts.anchor);
@@ -342,6 +346,8 @@ fn registryGlobal(data: ?*anyopaque, registry: ?*c.wl_registry, name: u32, iface
     } else if (std.mem.eql(u8, iname, "wl_output")) {
         const out: *c.wl_output = @ptrCast(c.wl_registry_bind(registry, name, &c.wl_output_interface, @min(version, 3)));
         self.outputs.append(self.alloc, .{ .output = out, .name = name }) catch {};
+        const idx = self.outputs.items.len - 1;
+        _ = c.wl_output_add_listener(out, &output_listener, &self.outputs.items[idx]);
     } else if (std.mem.eql(u8, iname, "zwlr_layer_shell_v1")) {
         const v = @min(version, 4);
         self.layer_shell = @ptrCast(c.wl_registry_bind(registry, name, &c.zwlr_layer_shell_v1_interface, v));
@@ -497,3 +503,23 @@ fn keyboardModifiers(data: ?*anyopaque, _: ?*c.wl_keyboard, _: u32, depressed: u
 }
 
 fn keyboardRepeatInfo(_: ?*anyopaque, _: ?*c.wl_keyboard, _: i32, _: i32) callconv(.c) void {}
+
+fn outputGeometry(_: ?*anyopaque, _: ?*c.wl_output, _: i32, _: i32, _: i32, _: i32, _: i32, _: [*c]const u8, _: [*c]const u8, _: i32) callconv(.c) void {}
+fn outputMode(data: ?*anyopaque, _: ?*c.wl_output, flags: u32, width: i32, height: i32, _: i32) callconv(.c) void {
+    const o: *OutputInfo = @ptrCast(@alignCast(data.?));
+    if (flags & c.WL_OUTPUT_MODE_CURRENT != 0 or o.width == 0) {
+        o.width = width;
+        o.height = height;
+    }
+}
+fn outputDone(_: ?*anyopaque, _: ?*c.wl_output) callconv(.c) void {}
+fn outputScale(data: ?*anyopaque, _: ?*c.wl_output, factor: i32) callconv(.c) void {
+    const o: *OutputInfo = @ptrCast(@alignCast(data.?));
+    o.scale = @max(1, factor);
+}
+const output_listener = c.wl_output_listener{
+    .geometry = outputGeometry,
+    .mode = outputMode,
+    .done = outputDone,
+    .scale = outputScale,
+};

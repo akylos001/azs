@@ -17,6 +17,9 @@ test {
     _ = @import("src/launcher/search.zig");
     _ = @import("src/launcher/launch.zig");
     _ = @import("src/panel/status.zig");
+    _ = @import("src/panel/metrics.zig");
+    _ = @import("src/settings/model.zig");
+    _ = @import("src/settings/view.zig");
     _ = @import("src/notification/store.zig");
     _ = @import("src/wayland/client.zig");
     _ = @import("tests/unit/desktop_test.zig");
@@ -25,5 +28,6 @@ test {
     _ = @import("tests/unit/notification_test.zig");
     _ = @import("tests/ui/render_test.zig");
     _ = @import("tests/ui/fallback_test.zig");
+    _ = @import("tests/unit/scale_test.zig");
     _ = @import("tests/integration/shell_test.zig");
 }
