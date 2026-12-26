@@ -68,5 +68,5 @@ test "input device parsing" {
     model.parseInputDevices(text, &list);
     try std.testing.expectEqual(@as(usize, 3), list.len);
     try std.testing.expectEqualStrings("AT Keyboard", list.items[0].textA());
-    try std.testing.expectEqualStrings("mouse", list.items[1].textB());
+    try std.testing.expectEqualStrings("鼠标", list.items[1].textB());
 }

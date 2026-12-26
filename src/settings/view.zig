@@ -22,12 +22,13 @@ pub const Tab = enum(u8) { display = 0, network = 1, sound = 2, hardware = 3, po
 pub const tab_count = 5;
 
 pub fn tabName(t: Tab, cjk: bool) []const u8 {
+    _ = cjk;
     return switch (t) {
-        .display => if (cjk) "显示与外观" else "Display & Appearance",
-        .network => if (cjk) "网络与蓝牙" else "Network & Bluetooth",
-        .sound => if (cjk) "声音设备" else "Sound & Audio",
-        .hardware => if (cjk) "输入与硬件" else "Input & Hardware",
-        .power => if (cjk) "电源与会话" else "Power & Session",
+        .display => "显示与外观",
+        .network => "网络与蓝牙",
+        .sound => "声音设备",
+        .hardware => "输入与硬件",
+        .power => "电源与会话",
     };
 }
 
@@ -196,7 +197,7 @@ pub fn draw(a: DrawArgs) Hits {
 
     // sidebar
     cv.fillRoundedRect(.{ .x = P.x + 1, .y = P.y + 1, .w = sidebar_width, .h = ph - 2 }, th.corner_radius, th.surface_alt);
-    _ = a.font.drawTextCenteredY(cv, P.x + 20, .{ .x = P.x, .y = P.y + 16, .w = sidebar_width, .h = 36 }, if (a.cjk) "系统设置" else "Settings", th.foreground);
+    _ = a.font.drawTextCenteredY(cv, P.x + 20, .{ .x = P.x, .y = P.y + 16, .w = sidebar_width, .h = 36 }, "系统设置", th.foreground);
     var i: usize = 0;
     while (i < tab_count) : (i += 1) {
         const t: Tab = @fromBackingInt(@intCast(i));
@@ -237,16 +238,16 @@ fn drawDisplay(a: DrawArgs, hits: *Hits, cx: i32, y0: i32, cw: i32) void {
     var y = y0;
     var buf: [128]u8 = undefined;
     const res = std.fmt.bufPrint(&buf, "{d} × {d}", .{ st.output_w, st.output_h }) catch "";
-    row(a, cx, y, cw, if (a.cjk) "分辨率" else "Resolution", res, true);
+    row(a, cx, y, cw, "分辨率", res, true);
     y += 34;
     var sbuf: [64]u8 = undefined;
-    const sc = std.fmt.bufPrint(&sbuf, "{d:.2}x  (wl_output {d})", .{ a.effective_scale, st.output_scale }) catch "";
-    row(a, cx, y, cw, if (a.cjk) "当前缩放" else "Current scale", sc, true);
+    const sc = std.fmt.bufPrint(&sbuf, "{d:.2}x  (输出缩放 {d})", .{ a.effective_scale, st.output_scale }) catch "";
+    row(a, cx, y, cw, "当前缩放", sc, true);
     y += 46;
 
-    caption(a, cx, y, if (a.cjk) "界面缩放" else "UI scale", th.muted);
+    caption(a, cx, y, "界面缩放", th.muted);
     y += 28;
-    const labels = [_][]const u8{ if (a.cjk) "自动" else "Auto", "1.0x", "1.5x", "2.0x" };
+    const labels = [_][]const u8{ "自动", "1.0x", "1.5x", "2.0x" };
     const vals = [_]f32{ 0, 1.0, 1.5, 2.0 };
     const bw = @divTrunc(cw - 3 * 8, 4);
     for (labels, vals, 0..) |lb, v, k| {
@@ -257,9 +258,9 @@ fn drawDisplay(a: DrawArgs, hits: *Hits, cx: i32, y0: i32, cw: i32) void {
     }
     y += 50;
 
-    caption(a, cx, y, if (a.cjk) "状态栏高度" else "Top bar height", th.muted);
+    caption(a, cx, y, "状态栏高度", th.muted);
     y += 28;
-    const bl = [_][]const u8{ if (a.cjk) "紧凑 (32)" else "Compact (32)", if (a.cjk) "标准 (36)" else "Standard (36)", if (a.cjk) "宽大 (44)" else "Large (44)" };
+    const bl = [_][]const u8{ "紧凑 (32)", "标准 (36)", "宽大 (44)" };
     const bh = [_]i32{ 32, 36, 44 };
     const bw2 = @divTrunc(cw - 2 * 8, 3);
     for (bl, bh, 0..) |lb, h, k| {
@@ -268,19 +269,20 @@ fn drawDisplay(a: DrawArgs, hits: *Hits, cx: i32, y0: i32, cw: i32) void {
     }
     y += 50;
 
-    caption(a, cx, y, if (a.cjk) "主题" else "Theme", th.muted);
+    caption(a, cx, y, "主题", th.muted);
     y += 28;
     const bw3 = @divTrunc(cw - 8, 2);
-    button(a, hits, .theme_dark, .{ .x = cx, .y = y, .w = bw3, .h = 34 }, if (a.cjk) "深色" else "Dark", th.mode == .dark);
-    button(a, hits, .theme_light, .{ .x = cx + bw3 + 8, .y = y, .w = bw3, .h = 34 }, if (a.cjk) "浅色" else "Light", th.mode == .light);
+    button(a, hits, .theme_dark, .{ .x = cx, .y = y, .w = bw3, .h = 34 }, "深色", th.mode == .dark);
+    button(a, hits, .theme_light, .{ .x = cx + bw3 + 8, .y = y, .w = bw3, .h = 34 }, "浅色", th.mode == .light);
 }
 
 fn radioText(r: model.Radio, cjk: bool) []const u8 {
+    _ = cjk;
     return switch (r) {
-        .on => if (cjk) "已开启" else "on",
-        .off => if (cjk) "已关闭" else "off",
-        .unavailable => if (cjk) "不可用" else "unavailable",
-        .unknown => if (cjk) "未知" else "unknown",
+        .on => "已开启",
+        .off => "已关闭",
+        .unavailable => "不可用",
+        .unknown => "未知",
     };
 }
 
@@ -288,10 +290,10 @@ fn drawNetwork(a: DrawArgs, hits: *Hits, cx: i32, y0: i32, cw: i32) void {
     const st = a.state;
     const th = a.theme;
     var y = y0;
-    caption(a, cx, y, if (a.cjk) "网络接口" else "Network interfaces", th.muted);
+    caption(a, cx, y, "网络接口", th.muted);
     y += 28;
     if (st.interfaces.len == 0) {
-        row(a, cx, y, cw, if (a.cjk) "没有检测到网络接口" else "No network interfaces", "", false);
+        row(a, cx, y, cw, "没有检测到网络接口", "", false);
         y += 32;
     }
     for (st.interfaces.slice()) |*it| {
@@ -302,14 +304,14 @@ fn drawNetwork(a: DrawArgs, hits: *Hits, cx: i32, y0: i32, cw: i32) void {
     caption(a, cx, y, "Wi-Fi", th.muted);
     const wr = Rect{ .x = cx + cw - 90, .y = y - 4, .w = 90, .h = 30 };
     if (st.wifi == .on or st.wifi == .off) {
-        button(a, hits, .wifi_toggle, wr, if (st.wifi == .on) (if (a.cjk) "关闭" else "Turn off") else (if (a.cjk) "开启" else "Turn on"), st.wifi == .on);
+        button(a, hits, .wifi_toggle, wr, if (st.wifi == .on) ("关闭") else ("开启"), st.wifi == .on);
     }
     y += 28;
     if (st.wifi == .unavailable) {
-        row(a, cx, y, cw, if (a.cjk) "nmcli 不可用或没有 Wi-Fi" else "nmcli unavailable or no Wi-Fi", "", false);
+        row(a, cx, y, cw, "nmcli 不可用或没有 Wi-Fi", "", false);
         y += 32;
     } else {
-        row(a, cx, y, cw, if (a.cjk) "Wi-Fi 状态" else "Wi-Fi status", radioText(st.wifi, a.cjk), true);
+        row(a, cx, y, cw, "Wi-Fi 状态", radioText(st.wifi, a.cjk), true);
         y += 32;
         for (st.wifi_nets.slice()[0..@min(st.wifi_nets.len, 5)]) |*n| {
             row(a, cx, y, cw, n.textA(), n.textB(), n.flag);
@@ -317,16 +319,16 @@ fn drawNetwork(a: DrawArgs, hits: *Hits, cx: i32, y0: i32, cw: i32) void {
         }
     }
     y += 10;
-    caption(a, cx, y, if (a.cjk) "蓝牙" else "Bluetooth", th.muted);
+    caption(a, cx, y, "蓝牙", th.muted);
     const br = Rect{ .x = cx + cw - 90, .y = y - 4, .w = 90, .h = 30 };
     if (st.bt == .on or st.bt == .off) {
-        button(a, hits, .bt_toggle, br, if (st.bt == .on) (if (a.cjk) "关闭" else "Turn off") else (if (a.cjk) "开启" else "Turn on"), st.bt == .on);
+        button(a, hits, .bt_toggle, br, if (st.bt == .on) ("关闭") else ("开启"), st.bt == .on);
     }
     y += 28;
     if (st.bt == .unavailable) {
-        row(a, cx, y, cw, if (a.cjk) "bluetoothctl 不可用或没有蓝牙适配器" else "bluetoothctl unavailable or no adapter", "", false);
+        row(a, cx, y, cw, "bluetoothctl 不可用或没有蓝牙适配器", "", false);
     } else {
-        row(a, cx, y, cw, if (a.cjk) "蓝牙状态" else "Bluetooth status", radioText(st.bt, a.cjk), true);
+        row(a, cx, y, cw, "蓝牙状态", radioText(st.bt, a.cjk), true);
         y += 32;
         for (st.bt_devices.slice()[0..@min(st.bt_devices.len, 4)]) |*d| {
             row(a, cx, y, cw, d.textA(), d.ident(), false);
@@ -340,22 +342,22 @@ fn drawSound(a: DrawArgs, hits: *Hits, cx: i32, y0: i32, cw: i32) void {
     const th = a.theme;
     var y = y0;
     var vbuf: [64]u8 = undefined;
-    const vt = if (!a.volume.available) (if (a.cjk) "音量：不可用" else "Volume: unavailable") else if (a.volume.muted) (if (a.cjk) "音量：静音" else "Volume: muted") else std.fmt.bufPrint(&vbuf, "{s}{d}%", .{ if (a.cjk) "音量：" else "Volume: ", a.volume.percent }) catch "";
+    const vt = if (!a.volume.available) ("音量：不可用") else if (a.volume.muted) ("音量：静音") else std.fmt.bufPrint(&vbuf, "{s}{d}%", .{ "音量：", a.volume.percent }) catch "";
     caption(a, cx, y, vt, th.foreground);
     y += 30;
     button(a, hits, .volume_down, .{ .x = cx, .y = y, .w = 36, .h = 30 }, "-", false);
     button(a, hits, .volume_up, .{ .x = cx + cw - 36 - 80 - 8, .y = y, .w = 36, .h = 30 }, "+", false);
-    button(a, hits, .volume_mute, .{ .x = cx + cw - 80, .y = y, .w = 80, .h = 30 }, if (a.volume.muted) (if (a.cjk) "取消静音" else "Unmute") else (if (a.cjk) "静音" else "Mute"), a.volume.muted);
+    button(a, hits, .volume_mute, .{ .x = cx + cw - 80, .y = y, .w = 80, .h = 30 }, if (a.volume.muted) ("取消静音") else ("静音"), a.volume.muted);
     const vs = Rect{ .x = cx + 46, .y = y, .w = cw - 46 - 36 - 80 - 8 - 12, .h = 30 };
     (widgets.Slider{ .value = @intCast(@min(a.volume.percent, 100)) }).draw(a.cv, th, vs);
     hits.add(.volume_slider, vs.inset(-4));
     hits.volume_slider = vs;
     y += 46;
 
-    caption(a, cx, y, if (a.cjk) "输出设备（点击切换）" else "Output devices (click to switch)", th.muted);
+    caption(a, cx, y, "输出设备（点击切换）", th.muted);
     y += 28;
     if (st.sinks.len == 0) {
-        row(a, cx, y, cw, if (a.cjk) "没有找到音频服务（wpctl / pactl）" else "No audio server found (wpctl / pactl)", "", false);
+        row(a, cx, y, cw, "没有找到音频服务（wpctl / pactl）", "", false);
         y += 32;
     }
     for (st.sinks.slice(), 0..) |*s, k| {
@@ -364,7 +366,7 @@ fn drawSound(a: DrawArgs, hits: *Hits, cx: i32, y0: i32, cw: i32) void {
         a.cv.fillRoundedRect(r, 6, if (s.flag) th.accent else if (hov) th.hover else th.surface_alt);
         _ = a.font.drawTextCenteredY(a.cv, cx + 10, r, s.textA(), if (s.flag) th.accent_foreground else th.foreground);
         if (s.flag) {
-            const t = if (a.cjk) "默认" else "default";
+            const t = "默认";
             _ = a.font.drawTextCenteredY(a.cv, cx + cw - a.font.textWidth(t) - 10, r, t, th.accent_foreground);
         }
         hits.add(.{ .sink = k }, r);
@@ -372,17 +374,17 @@ fn drawSound(a: DrawArgs, hits: *Hits, cx: i32, y0: i32, cw: i32) void {
     }
     y += 10;
     const src = st.source_buf[0..st.source_len];
-    row(a, cx, y, cw, if (a.cjk) "默认输入 / 麦克风" else "Default input / microphone", if (src.len > 0) src else (if (a.cjk) "未知" else "unknown"), true);
+    row(a, cx, y, cw, "默认输入 / 麦克风", if (src.len > 0) src else ("未知"), true);
 }
 
 fn drawHardware(a: DrawArgs, cx: i32, y0: i32, cw: i32) void {
     const st = a.state;
     const th = a.theme;
     var y = y0;
-    caption(a, cx, y, if (a.cjk) "键盘与鼠标" else "Keyboards & mice", th.muted);
+    caption(a, cx, y, "键盘与鼠标", th.muted);
     y += 28;
     if (st.inputs.len == 0) {
-        row(a, cx, y, cw, if (a.cjk) "没有检测到输入设备" else "No input devices detected", "", false);
+        row(a, cx, y, cw, "没有检测到输入设备", "", false);
         y += 32;
     }
     for (st.inputs.slice()[0..@min(st.inputs.len, 6)]) |*d| {
@@ -390,25 +392,25 @@ fn drawHardware(a: DrawArgs, cx: i32, y0: i32, cw: i32) void {
         y += 32;
     }
     y += 10;
-    caption(a, cx, y, if (a.cjk) "硬件概览" else "Hardware summary", th.muted);
+    caption(a, cx, y, "硬件概览", th.muted);
     y += 28;
     row(a, cx, y, cw, "CPU", st.cpu_buf[0..st.cpu_len], true);
     y += 32;
     var mb: [64]u8 = undefined;
     const mt = std.fmt.bufPrint(&mb, "{d:.1} / {d:.1} GiB ({d}%)", .{ @as(f64, @floatFromInt(st.mem.total_kb -| st.mem.avail_kb)) / 1048576.0, @as(f64, @floatFromInt(st.mem.total_kb)) / 1048576.0, st.mem.usedPercent() }) catch "";
-    row(a, cx, y, cw, if (a.cjk) "内存" else "Memory", mt, true);
+    row(a, cx, y, cw, "内存", mt, true);
     y += 32;
     row(a, cx, y, cw, "GPU", st.gpu_buf[0..st.gpu_len], true);
     y += 32;
     var db: [64]u8 = undefined;
     const dt = std.fmt.bufPrint(&db, "{d:.1} / {d:.1} GiB", .{ @as(f64, @floatFromInt(st.disk.used_kb)) / 1048576.0, @as(f64, @floatFromInt(st.disk.total_kb)) / 1048576.0 }) catch "";
-    row(a, cx, y, cw, if (a.cjk) "磁盘 /" else "Disk /", dt, true);
+    row(a, cx, y, cw, "磁盘 /", dt, true);
     y += 32;
-    row(a, cx, y, cw, if (a.cjk) "内核" else "Kernel", st.kernel_buf[0..st.kernel_len], true);
+    row(a, cx, y, cw, "内核", st.kernel_buf[0..st.kernel_len], true);
     y += 32;
     var ub: [64]u8 = undefined;
     const ut = std.fmt.bufPrint(&ub, "{d}h {d}m", .{ st.uptime / 3600, (st.uptime % 3600) / 60 }) catch "";
-    row(a, cx, y, cw, if (a.cjk) "运行时间" else "Uptime", ut, true);
+    row(a, cx, y, cw, "运行时间", ut, true);
 }
 
 fn drawPower(a: DrawArgs, hits: *Hits, cx: i32, y0: i32, cw: i32) void {
@@ -417,11 +419,11 @@ fn drawPower(a: DrawArgs, hits: *Hits, cx: i32, y0: i32, cw: i32) void {
     const h: i32 = 46;
     const confirming_reboot = std.meta.eql(st.confirm, Action.reboot);
     const confirming_off = std.meta.eql(st.confirm, Action.poweroff);
-    button(a, hits, .suspend_, .{ .x = cx, .y = y, .w = cw, .h = h }, if (a.cjk) "挂起" else "Suspend", false);
+    button(a, hits, .suspend_, .{ .x = cx, .y = y, .w = cw, .h = h }, "挂起", false);
     y += h + 10;
-    button(a, hits, .reboot, .{ .x = cx, .y = y, .w = cw, .h = h }, if (confirming_reboot) (if (a.cjk) "再次点击确认重启" else "Click again to reboot") else (if (a.cjk) "重启" else "Reboot"), confirming_reboot);
+    button(a, hits, .reboot, .{ .x = cx, .y = y, .w = cw, .h = h }, if (confirming_reboot) ("再次点击确认重启") else ("重启"), confirming_reboot);
     y += h + 10;
-    button(a, hits, .poweroff, .{ .x = cx, .y = y, .w = cw, .h = h }, if (confirming_off) (if (a.cjk) "再次点击确认关机" else "Click again to power off") else (if (a.cjk) "关机" else "Power off"), confirming_off);
+    button(a, hits, .poweroff, .{ .x = cx, .y = y, .w = cw, .h = h }, if (confirming_off) ("再次点击确认关机") else ("关机"), confirming_off);
     y += h + 10;
-    button(a, hits, .logout, .{ .x = cx, .y = y, .w = cw, .h = h }, if (a.cjk) "退出桌面" else "Log out", false);
+    button(a, hits, .logout, .{ .x = cx, .y = y, .w = cw, .h = h }, "退出桌面", false);
 }

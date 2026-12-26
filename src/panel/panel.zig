@@ -6,6 +6,8 @@ const font_mod = @import("../ui/font.zig");
 const theme_mod = @import("../theme/theme.zig");
 const status = @import("status.zig");
 const icons = @import("../ui/icons.zig");
+const roll_mod = @import("../ui/roll.zig");
+pub const Roll = roll_mod.Roll;
 
 pub const Rect = canvas_mod.Rect;
 pub const Canvas = canvas_mod.Canvas;
@@ -79,7 +81,36 @@ pub const DrawArgs = struct {
     window_title: []const u8 = "",
     network_label: []const u8 = "",
     settings_open: bool = false,
+    /// Optional rolling-number states (number-flow style). Null draws static text.
+    rolls: ?*Rolls = null,
+    now_ms: i64 = 0,
 };
+
+/// Rolling readouts shown in the status bar.
+pub const Rolls = struct {
+    clock: Roll = .{},
+    cpu: Roll = .{},
+    mem: Roll = .{},
+    volume: Roll = .{},
+    battery: Roll = .{},
+
+    pub fn animating(self: *const Rolls, now_ms: i64) bool {
+        return self.clock.animating(now_ms) or self.cpu.animating(now_ms) or self.mem.animating(now_ms) or self.volume.animating(now_ms) or self.battery.animating(now_ms);
+    }
+};
+
+fn drawMaybeRoll(a: DrawArgs, x: i32, r: Rect, txt: []const u8, col: canvas_mod.Color, which: enum { clock, cpu, mem, volume, battery }) i32 {
+    const rolls = a.rolls orelse return a.font.drawTextCenteredY(a.cv, x, r, txt, col);
+    const roll: *Roll = switch (which) {
+        .clock => &rolls.clock,
+        .cpu => &rolls.cpu,
+        .mem => &rolls.mem,
+        .volume => &rolls.volume,
+        .battery => &rolls.battery,
+    };
+    _ = roll.set(txt, a.now_ms);
+    return roll_mod.draw(a.cv, a.font, x, r, roll, a.now_ms, col);
+}
 
 fn pill(cv: *Canvas, r: Rect, bg: canvas_mod.Color, radius: i32) void {
     cv.fillRoundedRect(r, radius, bg);
@@ -207,7 +238,7 @@ pub fn draw(a: DrawArgs) Hits {
         if (a.hover == .battery) pill(cv, r, th.surface_alt, th.corner_radius_small);
         const fc = if (a.battery.charging) th.success else if (a.battery.percent <= 15) th.danger else th.foreground;
         icons.battery(cv, .{ .x = r.x + 2, .y = r.y, .w = 22, .h = r.h }, th.muted, a.battery.percent, a.battery.charging, fc);
-        _ = font.drawTextCenteredY(cv, r.x + 26, r, txt, th.foreground);
+        _ = drawMaybeRoll(a, r.x + 26, r, txt, th.foreground, .battery);
         hits.battery = r;
     }
     {
@@ -215,7 +246,7 @@ pub fn draw(a: DrawArgs) Hits {
         const txt = if (!a.volume.available)
             "--"
         else if (a.volume.muted)
-            (if (a.cjk) "静音" else "mute")
+            ("静音")
         else
             std.fmt.bufPrint(&vbuf, "{d}%", .{a.volume.percent}) catch "";
         const tw = font.textWidth(txt) + chip_pad + 22;
@@ -224,13 +255,13 @@ pub fn draw(a: DrawArgs) Hits {
         if (a.hover == .volume) pill(cv, r, th.surface_alt, th.corner_radius_small);
         const scol = if (a.volume.muted or !a.volume.available) th.muted else th.foreground;
         icons.draw(cv, if (a.volume.muted) .speaker_muted else .speaker, .{ .x = r.x + 2, .y = r.y, .w = 20, .h = r.h }, scol);
-        _ = font.drawTextCenteredY(cv, r.x + 24, r, txt, if (a.volume.muted) th.muted else th.foreground);
+        _ = drawMaybeRoll(a, r.x + 24, r, txt, if (a.volume.muted) th.muted else th.foreground, .volume);
         hits.volume = r;
     }
     {
         const txt: []const u8 = if (a.network_label.len > 0) a.network_label else switch (a.network.kind) {
-            .offline => if (a.cjk) "未连接" else "offline",
-            .ethernet => if (a.cjk) "有线" else "wired",
+            .offline => "未连接",
+            .ethernet => "有线",
             .wifi => "Wi-Fi",
             .other => a.network.iface(),
         };
@@ -249,15 +280,17 @@ pub fn draw(a: DrawArgs) Hits {
         hits.network = r;
     }
     {
-        var cbuf: [64]u8 = undefined;
-        const txt = if (a.cjk)
-            std.fmt.bufPrint(&cbuf, "CPU {d}%  内存 {d}%", .{ a.cpu_percent, a.mem_percent }) catch ""
-        else
-            std.fmt.bufPrint(&cbuf, "CPU {d}%  RAM {d}%", .{ a.cpu_percent, a.mem_percent }) catch "";
-        const tw = font.textWidth(txt) + chip_pad * 2;
+        var cbuf: [32]u8 = undefined;
+        var mbuf: [32]u8 = undefined;
+        const cpu_txt = std.fmt.bufPrint(&cbuf, "CPU {d}%", .{a.cpu_percent}) catch "";
+        const mem_txt = std.fmt.bufPrint(&mbuf, "内存 {d}%", .{a.mem_percent}) catch "";
+        const cpu_w = font.textWidth(cpu_txt);
+        const gap: i32 = 12;
+        const tw = cpu_w + gap + font.textWidth(mem_txt) + chip_pad * 2;
         rx -= tw + 4;
         const r = Rect{ .x = rx, .y = by, .w = tw, .h = bh };
-        _ = font.drawTextCenteredY(cv, r.x + chip_pad, r, txt, th.muted);
+        _ = drawMaybeRoll(a, r.x + chip_pad, r, cpu_txt, th.muted, .cpu);
+        _ = drawMaybeRoll(a, r.x + chip_pad + cpu_w + gap, r, mem_txt, th.muted, .mem);
     }
 
     // Clock centered: weekday, date, time
@@ -265,7 +298,7 @@ pub fn draw(a: DrawArgs) Hits {
     const ctext = formatCenter(&cbuf, a.clock, a.show_seconds, a.clock_24h, a.cjk);
     const cw = font.textWidth(ctext);
     const cx = @divTrunc(W - cw, 2);
-    _ = font.drawTextCenteredY(cv, cx, .{ .x = 0, .y = 0, .w = W, .h = H }, ctext, th.foreground);
+    _ = drawMaybeRoll(a, cx, .{ .x = 0, .y = 0, .w = W, .h = H }, ctext, th.foreground, .clock);
     hits.clock = .{ .x = cx - 8, .y = 0, .w = cw + 16, .h = H };
 
     if (a.message.len > 0) {
@@ -278,22 +311,19 @@ pub fn draw(a: DrawArgs) Hits {
 }
 
 const weekdays_zh = [_][]const u8{ "周日", "周一", "周二", "周三", "周四", "周五", "周六" };
-const weekdays_en = [_][]const u8{ "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
 
-/// Center clock: "周六 12月26日 06:30" (Chinese) or "Sat Dec 26 06:30".
+/// Center clock, always Simplified Chinese: "周六 12月26日 06:30" (12-hour mode
+/// prefixes 上午/下午). cjk is kept for API compatibility and ignored.
 pub fn formatCenter(buf: []u8, clk: status.Clock, seconds: bool, h24: bool, cjk: bool) []const u8 {
+    _ = cjk;
     var hour = clk.hour;
-    var suffix: []const u8 = "";
+    var prefix: []const u8 = "";
     if (!h24) {
-        suffix = if (hour < 12) " AM" else " PM";
+        prefix = if (hour < 12) "上午 " else "下午 ";
         hour = hour % 12;
         if (hour == 0) hour = 12;
     }
     const wd = clk.weekday % 7;
-    if (cjk) {
-        if (seconds) return std.fmt.bufPrint(buf, "{s} {d}月{d}日 {d:0>2}:{d:0>2}:{d:0>2}{s}", .{ weekdays_zh[wd], clk.month, clk.day, hour, clk.minute, clk.second, suffix }) catch "";
-        return std.fmt.bufPrint(buf, "{s} {d}月{d}日 {d:0>2}:{d:0>2}{s}", .{ weekdays_zh[wd], clk.month, clk.day, hour, clk.minute, suffix }) catch "";
-    }
-    if (seconds) return std.fmt.bufPrint(buf, "{s} {d:0>2}-{d:0>2} {d:0>2}:{d:0>2}:{d:0>2}{s}", .{ weekdays_en[wd], clk.month, clk.day, hour, clk.minute, clk.second, suffix }) catch "";
-    return std.fmt.bufPrint(buf, "{s} {d:0>2}-{d:0>2} {d:0>2}:{d:0>2}{s}", .{ weekdays_en[wd], clk.month, clk.day, hour, clk.minute, suffix }) catch "";
+    if (seconds) return std.fmt.bufPrint(buf, "{s} {d}月{d}日 {s}{d:0>2}:{d:0>2}:{d:0>2}", .{ weekdays_zh[wd], clk.month, clk.day, prefix, hour, clk.minute, clk.second }) catch "";
+    return std.fmt.bufPrint(buf, "{s} {d}月{d}日 {s}{d:0>2}:{d:0>2}", .{ weekdays_zh[wd], clk.month, clk.day, prefix, hour, clk.minute }) catch "";
 }

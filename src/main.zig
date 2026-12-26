@@ -333,9 +333,9 @@ fn runPreview(alloc: std.mem.Allocator, sh: *shell_mod.Shell, dir: []const u8) !
     }
     sh.cc.refresh(alloc);
     const now = sys.monotonicMs();
-    _ = try sh.store.notify("AZS", 0, "欢迎使用 AZRNOS Shell", "Notifications follow the freedesktop.org spec.", .normal, -1, now);
-    _ = try sh.store.notify("Battery", 0, "Battery low", "15% remaining", .critical, -1, now);
-    _ = try sh.store.notify("Firefox", 0, "Download complete", "azs-0.1.0.tar.gz", .low, -1, now);
+    _ = try sh.store.notify("AZS", 0, "欢迎使用 AZRNOS Shell", "通知遵循 freedesktop 通知规范。", .normal, -1, now);
+    _ = try sh.store.notify("电池", 0, "电池电量低", "剩余 15%", .critical, -1, now);
+    _ = try sh.store.notify("Firefox", 0, "下载完成", "azs-0.3.0.tar.gz", .low, -1, now);
     var buf: [1024]u8 = undefined;
     writeOut("AZS preview ({s} theme):\n", .{sh.theme.mode.name()});
     try renderTo(sh, shell_mod.tag_wallpaper, 960, 540, try std.fmt.bufPrint(&buf, "{s}/wallpaper.ppm", .{dir}));
@@ -347,5 +347,5 @@ fn runPreview(alloc: std.mem.Allocator, sh: *shell_mod.Shell, dir: []const u8) !
     sh.settings.output_w = 3840;
     sh.settings.output_h = 2160;
     try renderTo(sh, shell_mod.tag_settings, sh.px(1280), sh.px(720), try std.fmt.bufPrint(&buf, "{s}/settings.ppm", .{dir}));
-    try renderTo(sh, shell_mod.tag_toasts, @import("notification/view.zig").toast_width, 3 * @import("notification/view.zig").toast_height + 16, try std.fmt.bufPrint(&buf, "{s}/toasts.ppm", .{dir}));
+    try renderTo(sh, shell_mod.tag_toasts, @import("notification/view.zig").stackSize(3).w, @import("notification/view.zig").stackSize(3).h, try std.fmt.bufPrint(&buf, "{s}/toasts.ppm", .{dir}));
 }

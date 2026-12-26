@@ -75,11 +75,11 @@ test "status: volume parsers" {
 test "status: clock formatting" {
     var buf: [64]u8 = undefined;
     const clk = status.Clock{ .hour = 23, .minute = 5, .second = 9, .year = 2026, .month = 12, .day = 25, .weekday = 5 };
-    try std.testing.expectEqualStrings("12-25 23:05", status.formatClock(&buf, clk, false, true, false));
+    try std.testing.expectEqualStrings("12-25 周五 23:05", status.formatClock(&buf, clk, false, true, false));
     try std.testing.expectEqualStrings("12-25 周五 23:05:09", status.formatClock(&buf, clk, true, true, true));
     var c2 = clk;
     c2.hour = 0;
-    try std.testing.expectEqualStrings("12-25 12:05 AM", status.formatClock(&buf, c2, false, false, false));
+    try std.testing.expectEqualStrings("12-25 周五 上午 12:05", status.formatClock(&buf, c2, false, false, false));
 }
 
 test "status: niri workspaces json" {

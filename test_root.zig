@@ -10,6 +10,9 @@ test {
     _ = @import("src/ui/icons.zig");
     _ = @import("src/ui/layout.zig");
     _ = @import("src/ui/widgets.zig");
+    _ = @import("src/ui/roll.zig");
+    _ = @import("src/notification/view.zig");
+    _ = @import("src/launcher/launcher.zig");
     _ = @import("src/theme/theme.zig");
     _ = @import("src/config/config.zig");
     _ = @import("src/launcher/desktop.zig");

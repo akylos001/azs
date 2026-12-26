@@ -5,6 +5,7 @@ const std = @import("std");
 const canvas_mod = @import("canvas.zig");
 const font_mod = @import("font.zig");
 const theme_mod = @import("../theme/theme.zig");
+const color_mod = @import("color.zig");
 
 pub const Rect = canvas_mod.Rect;
 pub const Canvas = canvas_mod.Canvas;
@@ -53,7 +54,7 @@ pub const Button = struct {
         if (self.active and self.style != .accent) bg = theme.accent;
         if (self.hovered) bg = canvas_mod.blend(bg, theme.hover);
         if (!self.enabled) bg = theme.surface;
-        cv.fillRoundedRect(self.rect, theme.corner_radius_small, bg);
+        cv.fillRoundedRect(self.rect, @min(@divTrunc(self.rect.h, 2), theme.corner_radius_small + 4), bg);
         const fg: Color = if (!self.enabled)
             theme.muted
         else if (self.style == .accent or self.active or self.style == .danger)
@@ -140,9 +141,11 @@ pub const Popup = struct {
     rect: Rect,
 
     pub fn draw(self: Popup, cv: *Canvas, theme: *const Theme) void {
-        cv.shadow(self.rect, theme.corner_radius, 6, theme.shadow);
+        // Soft, diffuse layered shadow (wide faint halo + tighter contact shadow).
+        cv.shadow(self.rect, theme.corner_radius, 18, color_mod.withAlpha(theme.shadow, 110));
+        cv.shadow(.{ .x = self.rect.x, .y = self.rect.y + 2, .w = self.rect.w, .h = self.rect.h }, theme.corner_radius, 6, theme.shadow);
         cv.fillRoundedRect(self.rect, theme.corner_radius, theme.surface);
-        cv.strokeRoundedRect(self.rect, theme.corner_radius, 1, theme.border);
+        cv.strokeRoundedRect(self.rect, theme.corner_radius, 1, color_mod.withAlpha(theme.border, 140));
     }
 };
 

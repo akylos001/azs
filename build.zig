@@ -48,7 +48,7 @@ pub fn build(b: *std.Build) void {
     const c_module = tc.createModule();
 
     const options = b.addOptions();
-    options.addOption([]const u8, "version", "0.2.1");
+    options.addOption([]const u8, "version", "0.3.0");
 
     const mod = b.createModule(.{
         .root_source_file = b.path("src/main.zig"),

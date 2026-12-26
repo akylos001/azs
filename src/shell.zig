@@ -22,6 +22,7 @@ const cc_ui = @import("control_center/view.zig");
 const control = @import("control_center/control.zig");
 const settings_ui = @import("settings/view.zig");
 const metrics = @import("panel/metrics.zig");
+const roll_mod = @import("ui/roll.zig");
 
 pub const Rect = canvas_mod.Rect;
 pub const Canvas = canvas_mod.Canvas;
@@ -58,6 +59,7 @@ pub const Shell = struct {
     settings_hits: settings_ui.Hits = .{},
     open_settings_on_start: bool = false,
     metrics: metrics.Sampler = .{},
+    rolls: panel_mod.Rolls = .{},
     scale: f32 = 1,
     output_w: i32 = 0,
     output_h: i32 = 0,
@@ -105,7 +107,7 @@ pub const Shell = struct {
         const mode = theme_override orelse cfg.theme;
         var theme = theme_mod.Theme.resolve(mode, status.now().hour);
         theme.corner_radius = cfg.corner_radius;
-        theme.corner_radius_small = @min(cfg.corner_radius, 7);
+        theme.corner_radius_small = @min(@divTrunc(cfg.corner_radius, 2), 10);
         if (cfg.accent) |a| theme.setAccent(a);
         var store = store_mod.Store.init(alloc);
         store.default_timeout_ms = cfg.notification_timeout_ms;
@@ -136,12 +138,11 @@ pub const Shell = struct {
             self.launcher.refilter(self.alloc, self.apps);
             return;
         };
-        const cjk = self.font.supportsCjk();
         list[0] = .{
             .id = self.alloc.dupe(u8, "azs-settings") catch &.{},
-            .name = self.alloc.dupe(u8, if (cjk) "系统设置" else "Settings") catch &.{},
-            .generic_name = self.alloc.dupe(u8, "Settings 设置") catch &.{},
-            .comment = self.alloc.dupe(u8, if (cjk) "AZRNOS 系统与设备设置" else "AZRNOS system & device settings") catch &.{},
+            .name = self.alloc.dupe(u8, "系统设置") catch &.{},
+            .generic_name = self.alloc.dupe(u8, "设置") catch &.{},
+            .comment = self.alloc.dupe(u8, "AZRNOS 系统与设备设置") catch &.{},
             .exec = self.alloc.dupe(u8, "") catch &.{},
             .icon = self.alloc.dupe(u8, "preferences-system") catch &.{},
             .categories = self.alloc.dupe(u8, "Settings") catch &.{},
@@ -194,7 +195,6 @@ pub const Shell = struct {
 
     fn refreshNetworkLabel(self: *Shell) void {
         self.net_label_len = 0;
-        const cjk = self.font.supportsCjk();
         if (self.network.kind == .wifi) {
             if (sys.runCapture(self.alloc, &.{ "nmcli", "-t", "-f", "ACTIVE,SSID", "dev", "wifi" }, 1500)) |out| {
                 defer self.alloc.free(out);
@@ -211,7 +211,7 @@ pub const Shell = struct {
             }
         }
         const txt: []const u8 = switch (self.network.kind) {
-            .offline => if (cjk) "未连接" else "offline",
+            .offline => "未连接",
             .ethernet => self.network.iface(),
             .wifi => "Wi-Fi",
             .other => self.network.iface(),
@@ -479,11 +479,12 @@ pub const Shell = struct {
             self.toast_surface = null;
             return;
         }
-        const n: i32 = @intCast(@min(active, notif_ui.max_toasts));
-        const h = n * notif_ui.toast_height + (n - 1) * 8;
+        const size = notif_ui.stackSize(active);
+        const h = size.h;
+        const w = size.w;
         if (self.toast_surface) |s| {
-            if (s.height != h) {
-                c.zwlr_layer_surface_v1_set_size(s.layer_surface, @intCast(self.px(notif_ui.toast_width)), @intCast(self.px(h)));
+            if (s.height != h or s.width != w) {
+                c.zwlr_layer_surface_v1_set_size(s.layer_surface, @intCast(self.px(w)), @intCast(self.px(h)));
                 c.wl_surface_commit(s.wl_surface);
             }
             s.dirty = true;
@@ -492,10 +493,10 @@ pub const Shell = struct {
         self.toast_surface = client.createLayerSurface(tag_toasts, .{
             .layer = .overlay,
             .anchor = wl.anchor_top | wl.anchor_right,
-            .width = self.px(notif_ui.toast_width),
+            .width = self.px(w),
             .height = self.px(h),
-            .margin_top = 6,
-            .margin_right = 6,
+            .margin_top = 0,
+            .margin_right = 0,
             .namespace = "azs-toast",
         }) catch null;
     }
@@ -546,6 +547,8 @@ pub const Shell = struct {
                     .window_title = self.title_buf[0..self.title_len],
                     .network_label = self.net_label[0..self.net_label_len],
                     .settings_open = self.settings_open,
+                    .rolls = &self.rolls,
+                    .now_ms = sys.monotonicMs(),
                 });
             },
             tag_settings => {
@@ -585,7 +588,7 @@ pub const Shell = struct {
                 self.notif_hits = notif_ui.drawCenter(cv, &self.font, &self.theme, &self.store, self.notif_scroll, self.hover_notif, cjk);
             },
             tag_toasts => {
-                self.toast_hits = notif_ui.drawToasts(cv, &self.font, &self.theme, &self.store);
+                self.toast_hits = notif_ui.drawToasts(cv, &self.font, &self.theme, &self.store, sys.monotonicMs());
             },
             else => {},
         }
@@ -794,7 +797,7 @@ pub const Shell = struct {
                 const dark = act == .theme_dark;
                 self.theme = theme_mod.Theme.resolve(if (dark) .dark else .light, status.now().hour);
                 self.theme.corner_radius = self.cfg.corner_radius;
-                self.theme.corner_radius_small = @min(self.cfg.corner_radius, 7);
+                self.theme.corner_radius_small = @min(@divTrunc(self.cfg.corner_radius, 2), 10);
                 if (self.cfg.accent) |ac| self.theme.setAccent(ac);
                 self.theme_mode = self.theme.mode;
                 self.cfg.theme = self.theme.mode;
@@ -868,10 +871,10 @@ pub const Shell = struct {
                 _ = control.brightnessSet(a, &self.cc, @max(v, 1));
             },
             .wifi => {
-                if (!control.wifiToggle(a, &self.cc)) self.setMessage("nmcli unavailable");
+                if (!control.wifiToggle(a, &self.cc)) self.setMessage("nmcli 不可用");
             },
             .power_profile => {
-                if (!control.powerProfileCycle(a, &self.cc)) self.setMessage("powerprofilesctl unavailable");
+                if (!control.powerProfileCycle(a, &self.cc)) self.setMessage("powerprofilesctl 不可用");
             },
             .theme => {
                 self.theme = self.theme.toggled();
@@ -885,7 +888,7 @@ pub const Shell = struct {
             .night_light => {
                 self.cc.night_light = !self.cc.night_light;
                 if (self.cc.night_light) {
-                    if (sys.runCapture(a, &.{ "wlsunset", "-T", "3500" }, 500)) |o| a.free(o) else self.setMessage("install wlsunset for night light");
+                    if (sys.runCapture(a, &.{ "wlsunset", "-T", "3500" }, 500)) |o| a.free(o) else self.setMessage("夜览需要安装 wlsunset");
                 }
             },
             .settings => self.openSettings(.display),
@@ -916,7 +919,7 @@ pub const Shell = struct {
         const q = std.mem.trim(u8, self.launcher.input.text(), " ");
         if (self.launcher.matches.len == 0) {
             if (q.len > 0) {
-                launch.launchCommand(self.alloc, q) catch self.setMessage("command failed");
+                launch.launchCommand(self.alloc, q) catch self.setMessage("命令执行失败");
             }
         } else {
             const sel = @min(self.launcher.list.selected, self.launcher.matches.len - 1);
@@ -929,7 +932,7 @@ pub const Shell = struct {
             }
             launch.launch(self.alloc, app, self.cfg.terminalCmd()) catch |e| {
                 var buf: [96]u8 = undefined;
-                self.setMessage(std.fmt.bufPrint(&buf, "launch failed: {s}", .{@errorName(e)}) catch "launch failed");
+                self.setMessage(std.fmt.bufPrint(&buf, "启动失败：{s}", .{@errorName(e)}) catch "启动失败");
             };
         }
         if (self.launcher_open) self.toggleLauncher();
@@ -1052,6 +1055,14 @@ pub const Shell = struct {
         }
         var timeout: i32 = 1000;
         if (self.store.nextExpiryIn(now)) |e| timeout = @intCast(@min(@as(i64, timeout), e + 20));
+        // While a toast slides in or a status-bar number rolls, redraw at ~60 fps.
+        // When idle nothing animates, so the loop keeps its normal 1 s cadence.
+        if (notif_ui.slideAnimating(&self.store, now) or self.rolls.animating(now)) {
+            self.mark(self.toast_surface);
+            self.mark(self.panel);
+            timeout = @min(timeout, 16);
+            return @max(timeout, 8);
+        }
         return @max(timeout, 50);
     }
 };

@@ -8,9 +8,9 @@ pub const Urgency = enum(u8) {
 
     pub fn label(self: Urgency) []const u8 {
         return switch (self) {
-            .low => "low",
-            .normal => "normal",
-            .critical => "critical",
+            .low => "低",
+            .normal => "普通",
+            .critical => "紧急",
         };
     }
 };

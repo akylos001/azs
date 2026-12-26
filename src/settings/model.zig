@@ -92,7 +92,7 @@ pub fn readInterfaces(alloc: std.mem.Allocator, out: *List) void {
         var buf: [128]u8 = undefined;
         const p = std.fmt.bufPrint(&buf, "/sys/class/net/{s}/operstate", .{n}) catch "";
         var sb: [32]u8 = undefined;
-        item.setB(sys.readSmall(p, &sb) orelse "unknown");
+        item.setB(operstateZh(sys.readSmall(p, &sb) orelse "unknown"));
     }
 }
 
@@ -278,7 +278,7 @@ pub fn parseInputDevices(text: []const u8, out: *List) void {
                 if (is_kbd or is_mouse) {
                     if (out.add()) |item| {
                         item.setA(name);
-                        item.setB(if (is_kbd and is_mouse) "keyboard + mouse" else if (is_kbd) "keyboard" else "mouse");
+                        item.setB(if (is_kbd and is_mouse) "键盘 + 鼠标" else if (is_kbd) "键盘" else "鼠标");
                     }
                 }
             }
@@ -303,7 +303,7 @@ pub fn readInputDevices(alloc: std.mem.Allocator, out: *List) void {
 }
 
 pub fn cpuModel(alloc: std.mem.Allocator, buf: []u8) []const u8 {
-    const txt = sys.readFile(alloc, "/proc/cpuinfo", 1 << 18) catch return "unknown";
+    const txt = sys.readFile(alloc, "/proc/cpuinfo", 1 << 18) catch return "未知";
     defer alloc.free(txt);
     var lines = std.mem.splitScalar(u8, txt, '\n');
     while (lines.next()) |line| {
@@ -315,7 +315,7 @@ pub fn cpuModel(alloc: std.mem.Allocator, buf: []u8) []const u8 {
             return buf[0..n];
         }
     }
-    return "unknown";
+    return "未知";
 }
 
 fn copyInto(buf: []u8, s: []const u8) []const u8 {
@@ -349,7 +349,7 @@ pub fn gpuName(alloc: std.mem.Allocator, buf: []u8) []const u8 {
             }
         }
     }
-    return "unknown";
+    return "未知";
 }
 
 /// statfs via libc.
@@ -392,7 +392,7 @@ const Utsname = extern struct {
 
 pub fn kernelRelease(buf: []u8) []const u8 {
     var u: Utsname = undefined;
-    if (uname(&u) != 0) return "unknown";
+    if (uname(&u) != 0) return "未知";
     return copyInto(buf, std.mem.sliceTo(&u.release, 0));
 }
 
@@ -403,4 +403,19 @@ pub fn uptimeSeconds(alloc: std.mem.Allocator) u64 {
     const first = it.next() orelse return 0;
     const f = std.fmt.parseFloat(f64, first) catch return 0;
     return @intFromFloat(@max(0, f));
+}
+
+/// Translates /sys/class/net operstate values for display.
+pub fn operstateZh(s: []const u8) []const u8 {
+    const t = trim(s);
+    if (std.mem.eql(u8, t, "up")) return "已连接";
+    if (std.mem.eql(u8, t, "down")) return "未连接";
+    if (std.mem.eql(u8, t, "dormant")) return "待机";
+    if (std.mem.eql(u8, t, "unknown")) return "未知";
+    return t;
+}
+
+test "operstate translated to Chinese" {
+    try std.testing.expectEqualStrings("已连接", operstateZh("up"));
+    try std.testing.expectEqualStrings("未连接", operstateZh("down"));
 }

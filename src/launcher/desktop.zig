@@ -54,7 +54,17 @@ fn truthy(v: []const u8) bool {
     return std.ascii.eqlIgnoreCase(std.mem.trim(u8, v, " \t"), "true");
 }
 
+/// AZS UI is Simplified Chinese: prefer Name[zh_CN] / Comment[zh_CN] (then any
+/// zh_* variant) regardless of the process locale, so desktop entries show
+/// their Chinese names. Falls back to the locale match, then to the plain key.
 fn localeMatches(key_locale: []const u8) u8 {
+    if (std.mem.startsWith(u8, key_locale, "zh_CN") or std.mem.startsWith(u8, key_locale, "zh_Hans")) return 6;
+    if (std.mem.eql(u8, key_locale, "zh")) return 5;
+    if (std.mem.startsWith(u8, key_locale, "zh")) return 4;
+    return localeMatchesEnv(key_locale);
+}
+
+fn localeMatchesEnv(key_locale: []const u8) u8 {
     // Returns a preference score for a localized key suffix like "zh_CN.UTF-8".
     const lang = sys.getenv("LC_ALL") orelse sys.getenv("LC_MESSAGES") orelse sys.getenv("LANG") orelse return 0;
     var l = lang;

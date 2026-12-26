@@ -261,21 +261,19 @@ pub fn now() Clock {
 
 const weekdays_zh = [_][]const u8{ "周日", "周一", "周二", "周三", "周四", "周五", "周六" };
 
+/// Status clock text, always Simplified Chinese. cjk is kept for API compatibility.
 pub fn formatClock(buf: []u8, clk: Clock, seconds: bool, h24: bool, cjk: bool) []const u8 {
+    _ = cjk;
     var hour = clk.hour;
-    var suffix: []const u8 = "";
+    var prefix: []const u8 = "";
     if (!h24) {
-        suffix = if (hour < 12) " AM" else " PM";
+        prefix = if (hour < 12) "上午 " else "下午 ";
         hour = hour % 12;
         if (hour == 0) hour = 12;
     }
     const wd = clk.weekday % 7;
-    if (seconds) {
-        if (cjk) return std.fmt.bufPrint(buf, "{d:0>2}-{d:0>2} {s} {d:0>2}:{d:0>2}:{d:0>2}{s}", .{ clk.month, clk.day, weekdays_zh[wd], hour, clk.minute, clk.second, suffix }) catch "";
-        return std.fmt.bufPrint(buf, "{d:0>2}-{d:0>2} {d:0>2}:{d:0>2}:{d:0>2}{s}", .{ clk.month, clk.day, hour, clk.minute, clk.second, suffix }) catch "";
-    }
-    if (cjk) return std.fmt.bufPrint(buf, "{d:0>2}-{d:0>2} {s} {d:0>2}:{d:0>2}{s}", .{ clk.month, clk.day, weekdays_zh[wd], hour, clk.minute, suffix }) catch "";
-    return std.fmt.bufPrint(buf, "{d:0>2}-{d:0>2} {d:0>2}:{d:0>2}{s}", .{ clk.month, clk.day, hour, clk.minute, suffix }) catch "";
+    if (seconds) return std.fmt.bufPrint(buf, "{d:0>2}-{d:0>2} {s} {s}{d:0>2}:{d:0>2}:{d:0>2}", .{ clk.month, clk.day, weekdays_zh[wd], prefix, hour, clk.minute, clk.second }) catch "";
+    return std.fmt.bufPrint(buf, "{d:0>2}-{d:0>2} {s} {s}{d:0>2}:{d:0>2}", .{ clk.month, clk.day, weekdays_zh[wd], prefix, hour, clk.minute }) catch "";
 }
 
 pub const Workspaces = struct {

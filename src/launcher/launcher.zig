@@ -7,19 +7,28 @@ const theme_mod = @import("../theme/theme.zig");
 const desktop = @import("desktop.zig");
 const app_icons = @import("icons.zig");
 const search = @import("search.zig");
+const icons = @import("../ui/icons.zig");
+const color = @import("../ui/color.zig");
 
 pub const Rect = canvas_mod.Rect;
 
-pub const row_height: i32 = 44;
-pub const header_height: i32 = 64;
-pub const footer_height: i32 = 26;
+pub const row_height: i32 = 48;
+pub const header_height: i32 = 68;
+pub const footer_height: i32 = 30;
+pub const placeholder_zh = "搜索应用或输入命令…";
+pub const empty_zh = "无匹配应用";
+
+/// Footer hint, always Simplified Chinese.
+pub fn footerText(buf: []u8, n: usize) []const u8 {
+    return std.fmt.bufPrint(buf, "共 {d} 个应用    ↑↓ 选择    回车启动    Esc 关闭", .{n}) catch "";
+}
 
 pub fn heightFor(rows: i32) i32 {
     return header_height + @max(rows, 1) * row_height + footer_height;
 }
 
 pub const Launcher = struct {
-    input: widgets.TextInput = .{ .placeholder = "Search apps or type a command…  搜索应用" },
+    input: widgets.TextInput = .{ .placeholder = placeholder_zh },
     matches: []search.Match = &.{},
     list: widgets.List = .{ .rect = .{ .x = 0, .y = 0, .w = 0, .h = 0 }, .row_height = row_height },
     hover: ?usize = null,
@@ -131,8 +140,8 @@ pub const Launcher = struct {
         defer cv.clip = old_clip;
         (widgets.Popup{ .rect = P }).draw(cv, theme);
 
-        const input_rect = Rect{ .x = P.x + 12, .y = P.y + 12, .w = W - 24, .h = header_height - 24 };
-        self.input.draw(cv, font, theme, input_rect);
+        const input_rect = Rect{ .x = P.x + 14, .y = P.y + 14, .w = W - 28, .h = header_height - 26 };
+        self.drawSearch(cv, font, theme, input_rect);
 
         const list_rect = Rect{ .x = P.x + 8, .y = P.y + header_height, .w = W - 16, .h = H - header_height - footer_height };
         self.list.rect = list_rect;
@@ -145,9 +154,9 @@ pub const Launcher = struct {
             const q = self.input.text();
             var buf: [320]u8 = undefined;
             const msg = if (q.len > 0)
-                std.fmt.bufPrint(&buf, "No apps found. Press Enter to run: {s}", .{q}) catch "No apps found"
+                std.fmt.bufPrint(&buf, "无匹配应用，按回车运行：{s}", .{q}) catch empty_zh
             else
-                "No applications found";
+                empty_zh;
             font.drawTextCentered(cv, list_rect, msg, theme.muted);
         } else {
             self.drawRows(cv, font, theme, apps);
@@ -155,26 +164,61 @@ pub const Launcher = struct {
         self.drawFooter(cv, font, theme);
     }
 
+    /// Pill-shaped search field: magnifier icon, text / Chinese placeholder and an Esc badge.
+    fn drawSearch(self: *Launcher, cv: *canvas_mod.Canvas, font: *font_mod.Font, theme: *const theme_mod.Theme, r: Rect) void {
+        const radius = @divTrunc(r.h, 2);
+        cv.fillRoundedRect(r, radius, theme.surface_alt);
+        if (self.input.focused) {
+            cv.strokeRoundedRect(.{ .x = r.x - 2, .y = r.y - 2, .w = r.w + 4, .h = r.h + 4 }, radius + 2, 2, color.withAlpha(theme.accent, 70));
+            cv.strokeRoundedRect(r, radius, 2, theme.accent);
+        }
+        const isz: i32 = 18;
+        icons.draw(cv, .search, .{ .x = r.x + 14, .y = r.y + @divTrunc(r.h - isz, 2), .w = isz, .h = isz }, if (self.input.focused) theme.accent else theme.muted);
+
+        // Esc shortcut badge (pill) on the right.
+        const badge_txt = "Esc";
+        const bw = font.textWidth(badge_txt) + 18;
+        const bh: i32 = @min(24, r.h - 10);
+        const badge = Rect{ .x = r.x + r.w - bw - 10, .y = r.y + @divTrunc(r.h - bh, 2), .w = bw, .h = bh };
+        cv.fillRoundedRect(badge, @divTrunc(bh, 2), theme.surface);
+        cv.strokeRoundedRect(badge, @divTrunc(bh, 2), 1, theme.border);
+        font.drawTextCentered(cv, badge, badge_txt, theme.muted);
+
+        const tx = r.x + 14 + isz + 10;
+        const max_w = badge.x - 10 - tx;
+        const t = self.input.text();
+        if (t.len == 0) {
+            _ = font.drawTextCenteredY(cv, tx, r, self.input.placeholder, theme.muted);
+            if (self.input.focused) cv.fillRoundedRect(.{ .x = tx, .y = r.y + 9, .w = 2, .h = r.h - 18 }, 1, theme.accent);
+        } else {
+            var tmp: [300]u8 = undefined;
+            font.drawTextEllipsized(cv, tx, r, max_w, t, theme.foreground, &tmp);
+            if (self.input.focused) {
+                const w = @min(font.textWidth(t), max_w);
+                cv.fillRoundedRect(.{ .x = tx + w + 2, .y = r.y + 9, .w = 2, .h = r.h - 18 }, 1, theme.accent);
+            }
+        }
+    }
+
     fn drawRows(self: *Launcher, cv: *canvas_mod.Canvas, font: *font_mod.Font, theme: *const theme_mod.Theme, apps: []const desktop.App) void {
         const list = &self.list;
         var i = list.scroll;
         while (i < self.matches.len) : (i += 1) {
             const rr = list.rowRect(i) orelse break;
-            const inner = Rect{ .x = rr.x + 2, .y = rr.y + 2, .w = rr.w - 4, .h = rr.h - 4 };
+            // Padded highlight that stays inside the container instead of bleeding edge to edge.
+            const inner = Rect{ .x = rr.x + 2, .y = rr.y + 3, .w = rr.w - 4, .h = rr.h - 6 };
             const selected = i == list.selected;
+            const hovered = self.hover != null and self.hover.? == i;
             if (selected) {
-                cv.fillRoundedRect(inner, theme.corner_radius_small, theme.accent);
+                cv.fillRoundedRect(inner, 10, color.withAlpha(theme.accent, if (theme.mode == .light) 36 else 64));
+                cv.fillRoundedRect(.{ .x = inner.x + 4, .y = inner.y + 10, .w = 3, .h = inner.h - 20 }, 2, theme.accent);
+            } else if (hovered) {
+                cv.fillRoundedRect(inner, 10, theme.hover);
             }
-            if (self.hover != null and self.hover.? == i) {
-                if (selected) {
-                    cv.strokeRoundedRect(inner, theme.corner_radius_small, 2, theme.accent_foreground);
-                } else {
-                    cv.fillRoundedRect(inner, theme.corner_radius_small, theme.hover);
-                }
-            }
+            if (selected and hovered) cv.strokeRoundedRect(inner, 10, 1, color.withAlpha(theme.accent, 120));
             const app = apps[self.matches[i].index];
             const isz: i32 = if (self.icon_cache) |cache| cv.toLogical(cache.size) else app_icons.icon_size;
-            const ir = Rect{ .x = rr.x + 10, .y = rr.y + @divTrunc(rr.h - isz, 2), .w = isz, .h = isz };
+            const ir = Rect{ .x = rr.x + 16, .y = rr.y + @divTrunc(rr.h - isz, 2), .w = isz, .h = isz };
             var img: ?*const app_icons.Image = null;
             if (self.icon_cache) |cache| img = cache.get(app.icon);
             if (img) |im| {
@@ -182,16 +226,16 @@ pub const Launcher = struct {
             } else {
                 app_icons.drawBadge(cv, font, ir, app.name);
             }
-            const fg = if (selected) theme.accent_foreground else theme.foreground;
-            const sub = if (selected) theme.accent_foreground else theme.muted;
+            const fg = if (selected) theme.accent else theme.foreground;
+            const sub = theme.muted;
             const subtxt = if (app.comment.len > 0) app.comment else if (app.generic_name.len > 0) app.generic_name else app.exec;
             const tx = ir.x + isz + 12;
-            const max_w = rr.x + rr.w - 12 - tx;
+            const max_w = rr.x + rr.w - 14 - tx;
             var tmp: [512]u8 = undefined;
             if (subtxt.len == 0) {
                 font.drawTextEllipsized(cv, tx, rr, max_w, app.name, fg, &tmp);
             } else {
-                const top = Rect{ .x = rr.x, .y = rr.y + 2, .w = rr.w, .h = @divTrunc(rr.h, 2) };
+                const top = Rect{ .x = rr.x, .y = rr.y + 3, .w = rr.w, .h = @divTrunc(rr.h, 2) };
                 const bot = Rect{ .x = rr.x, .y = rr.y + @divTrunc(rr.h, 2) - 2, .w = rr.w, .h = @divTrunc(rr.h, 2) };
                 font.drawTextEllipsized(cv, tx, top, max_w, app.name, fg, &tmp);
                 font.drawTextEllipsized(cv, tx, bot, max_w, subtxt, sub, &tmp);
@@ -203,9 +247,20 @@ pub const Launcher = struct {
         const P = self.panel;
         const W = P.w;
         const H = P.h;
-        var fbuf: [96]u8 = undefined;
-        const footer = std.fmt.bufPrint(&fbuf, "{d} apps    Up/Down select    Enter launch    Esc close", .{self.matches.len}) catch "";
-        const fr = Rect{ .x = P.x + 14, .y = P.y + H - footer_height, .w = W - 28, .h = footer_height - 4 };
+        cv.fillRect(.{ .x = P.x + 14, .y = P.y + H - footer_height, .w = W - 28, .h = 1 }, color.withAlpha(theme.border, 120));
+        var fbuf: [128]u8 = undefined;
+        const footer = footerText(&fbuf, self.matches.len);
+        const fr = Rect{ .x = P.x + 16, .y = P.y + H - footer_height, .w = W - 32, .h = footer_height - 2 };
         _ = font.drawTextCenteredY(cv, fr.x, fr, footer, theme.muted);
     }
 };
+
+test "launcher strings are Simplified Chinese" {
+    var buf: [128]u8 = undefined;
+    const f = footerText(&buf, 48);
+    try std.testing.expectEqualStrings("共 48 个应用    ↑↓ 选择    回车启动    Esc 关闭", f);
+    try std.testing.expectEqualStrings("搜索应用或输入命令…", placeholder_zh);
+    try std.testing.expectEqualStrings("无匹配应用", empty_zh);
+    const l = Launcher{};
+    try std.testing.expectEqualStrings(placeholder_zh, l.input.placeholder);
+}
