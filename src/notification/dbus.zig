@@ -129,7 +129,8 @@ fn handleNotify(self: *Server, conn: ?*c.DBusConnection, msg: ?*c.DBusMessage) v
             var key: [*c]const u8 = "";
             if (c.dbus_message_iter_get_arg_type(&entry) == c.DBUS_TYPE_STRING) {
                 c.dbus_message_iter_get_basic(&entry, @ptrCast(&key));
-                if (std.mem.eql(u8, std.mem.span(@as([*:0]const u8, @ptrCast(key))), "urgency")) {
+                const key_s: []const u8 = if (key != null) std.mem.span(@as([*:0]const u8, @ptrCast(key))) else "";
+                if (std.mem.eql(u8, key_s, "urgency")) {
                     _ = c.dbus_message_iter_next(&entry);
                     if (c.dbus_message_iter_get_arg_type(&entry) == c.DBUS_TYPE_VARIANT) {
                         var v: c.DBusMessageIter = undefined;
@@ -153,11 +154,16 @@ fn handleNotify(self: *Server, conn: ?*c.DBusConnection, msg: ?*c.DBusMessage) v
         c.dbus_message_iter_get_basic(&it, @ptrCast(&timeout));
     }
     const t: i64 = if (timeout < 0) 0 else if (timeout == 0) -1 else timeout;
+    const cstr = struct {
+        fn f(p: [*c]const u8) []const u8 {
+            return if (p != null) std.mem.span(@as([*:0]const u8, @ptrCast(p))) else "";
+        }
+    }.f;
     const id = self.store.notify(
-        std.mem.span(@as([*:0]const u8, @ptrCast(app_name))),
+        cstr(app_name),
         replaces,
-        std.mem.span(@as([*:0]const u8, @ptrCast(summary))),
-        std.mem.span(@as([*:0]const u8, @ptrCast(body))),
+        cstr(summary),
+        cstr(body),
         urgency,
         t,
         @import("../sys.zig").monotonicMs(),

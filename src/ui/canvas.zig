@@ -229,18 +229,30 @@ pub const Canvas = struct {
         }
     }
 
-    /// Rounded rectangle outline.
+    /// Rounded rectangle outline (skips the opaque interior of `inner` for speed).
     pub fn strokeRoundedRect(self: *Canvas, logical: Rect, radius_l: i32, thickness_l: i32, c: Color) void {
+        if (logical.w <= 0 or logical.h <= 0) return;
         const r = self.mapRect(logical);
         const radius = self.toPhys(radius_l);
         const thickness = @max(1, self.toPhys(thickness_l));
         const rr = r.intersect(self.mapRect(self.clip)).intersect(.{ .x = 0, .y = 0, .w = self.width, .h = self.height });
         if (rr.isEmpty()) return;
         const inner = r.inset(thickness);
+        const in_rad = @max(0, @min(radius - thickness, @divTrunc(@min(inner.w, inner.h), 2)));
+        const skip_x0 = inner.x + in_rad + 1;
+        const skip_x1 = inner.x + inner.w - in_rad - 1;
+        const skip_y0 = inner.y + 1;
+        const skip_y1 = inner.y + inner.h - 1;
+        const can_skip = !inner.isEmpty() and skip_x0 < skip_x1 and skip_y0 < skip_y1;
         var y = rr.y;
         while (y < rr.y + rr.h) : (y += 1) {
+            const in_skip_y = can_skip and y >= skip_y0 and y < skip_y1;
             var x = rr.x;
             while (x < rr.x + rr.w) : (x += 1) {
+                if (in_skip_y and x == skip_x0) {
+                    x = skip_x1 - 1;
+                    continue;
+                }
                 const outer = roundedCoverage(r, radius, x, y);
                 const in = if (inner.isEmpty()) 0 else roundedCoverage(inner, radius - thickness, x, y);
                 if (outer <= in) continue;
@@ -251,11 +263,13 @@ pub const Canvas = struct {
     }
 
     pub fn fillCircle(self: *Canvas, cx: i32, cy: i32, radius: i32, c: Color) void {
+        if (radius <= 0) return;
         self.fillRoundedRect(.{ .x = cx - radius, .y = cy - radius, .w = radius * 2, .h = radius * 2 }, radius, c);
     }
 
     /// Soft drop shadow under a rounded rectangle.
     pub fn shadow(self: *Canvas, r: Rect, radius: i32, spread: i32, c: Color) void {
+        if (r.w <= 0 or r.h <= 0 or spread <= 0) return;
         var s = spread;
         while (s > 0) : (s -= 1) {
             const a: u8 = @intCast(@divTrunc(@as(i32, color_mod.alpha(c)), spread + 1));

@@ -50,9 +50,13 @@ pub const Surface = struct {
     tag: u32,
     wl_surface: *c.wl_surface,
     layer_surface: *c.zwlr_layer_surface_v1,
+    /// Physical buffer dimensions (logical * buffer_scale).
     width: i32 = 0,
     height: i32 = 0,
-    scale: i32 = 1,
+    /// Logical dimensions last configured by the compositor.
+    logical_w: i32 = 0,
+    logical_h: i32 = 0,
+    buffer_scale: i32 = 1,
     configured: bool = false,
     dirty: bool = true,
     mapped: bool = false,
@@ -113,6 +117,7 @@ pub const Surface = struct {
         self.client.events.draw(self.client.events.ctx, self.tag, &cv);
         const dst = std.mem.bytesAsSlice(u32, b.data[0..@intCast(self.width * self.height * 4)]);
         cv.copyPremultiplied(dst);
+        c.wl_surface_set_buffer_scale(self.wl_surface, @max(1, self.buffer_scale));
         c.wl_surface_attach(self.wl_surface, b.wl_buffer, 0, 0);
         c.wl_surface_damage_buffer(self.wl_surface, 0, 0, self.width, self.height);
         c.wl_surface_commit(self.wl_surface);
@@ -146,9 +151,12 @@ const layer_listener = c.zwlr_layer_surface_v1_listener{
 fn layerConfigure(data: ?*anyopaque, ls: ?*c.zwlr_layer_surface_v1, serial: u32, w: u32, h: u32) callconv(.c) void {
     const s: *Surface = @ptrCast(@alignCast(data.?));
     c.zwlr_layer_surface_v1_ack_configure(ls, serial);
-    const nw: i32 = if (w == 0) @max(1, s.width) else @intCast(w);
-    const nh: i32 = if (h == 0) @max(1, s.height) else @intCast(h);
-    s.ensureSize(@max(1, nw), @max(1, nh)) catch return;
+    const lw: i32 = if (w == 0) @max(1, s.logical_w) else @intCast(w);
+    const lh: i32 = if (h == 0) @max(1, s.logical_h) else @intCast(h);
+    s.logical_w = lw;
+    s.logical_h = lh;
+    const bs = @max(1, s.buffer_scale);
+    s.ensureSize(@max(1, lw * bs), @max(1, lh * bs)) catch return;
     s.configured = true;
     s.dirty = true;
 }
@@ -178,8 +186,9 @@ pub const Client = struct {
     layer_shell_version: u32 = 1,
     pointer: ?*c.wl_pointer = null,
     keyboard: ?*c.wl_keyboard = null,
-    outputs: std.ArrayList(OutputInfo) = .empty,
+    outputs: std.ArrayList(*OutputInfo) = .empty,
     ui_scale: f32 = 1,
+    buffer_scale: i32 = 1,
     surfaces: std.ArrayList(*Surface) = .empty,
     argb_supported: bool = false,
 
@@ -218,6 +227,7 @@ pub const Client = struct {
         if (self.xkb_ctx) |x| c.xkb_context_unref(x);
         if (self.pointer) |p| c.wl_pointer_destroy(p);
         if (self.keyboard) |k| c.wl_keyboard_destroy(k);
+        for (self.outputs.items) |o| self.alloc.destroy(o);
         self.outputs.deinit(self.alloc);
         c.wl_display_disconnect(self.display);
         self.alloc.destroy(self);
@@ -242,7 +252,19 @@ pub const Client = struct {
         const wl_surface = c.wl_compositor_create_surface(self.compositor) orelse return error.SurfaceFailed;
         const ls = c.zwlr_layer_shell_v1_get_layer_surface(self.layer_shell, wl_surface, opts.output, @backingInt(opts.layer), opts.namespace) orelse return error.LayerSurfaceFailed;
         const s = try self.alloc.create(Surface);
-        s.* = .{ .client = self, .tag = tag, .ui_scale = self.ui_scale, .wl_surface = wl_surface, .layer_surface = ls, .width = opts.width, .height = opts.height, .mapped = true };
+        s.* = .{
+            .client = self,
+            .tag = tag,
+            .ui_scale = self.ui_scale,
+            .buffer_scale = self.buffer_scale,
+            .wl_surface = wl_surface,
+            .layer_surface = ls,
+            .logical_w = opts.width,
+            .logical_h = opts.height,
+            .width = opts.width * @max(1, self.buffer_scale),
+            .height = opts.height * @max(1, self.buffer_scale),
+            .mapped = true,
+        };
         _ = c.zwlr_layer_surface_v1_add_listener(ls, &layer_listener, s);
         c.zwlr_layer_surface_v1_set_size(ls, @intCast(@max(0, opts.width)), @intCast(@max(0, opts.height)));
         c.zwlr_layer_surface_v1_set_anchor(ls, opts.anchor);
@@ -279,6 +301,34 @@ pub const Client = struct {
         return c.wl_display_get_fd(self.display);
     }
 
+    pub fn setBufferScale(self: *Client, buf_scale: i32, render_scale: f32) void {
+        const bs = @max(1, buf_scale);
+        self.buffer_scale = bs;
+        self.ui_scale = render_scale;
+        for (self.surfaces.items) |s| {
+            s.buffer_scale = bs;
+            s.ui_scale = render_scale;
+            if (s.logical_w > 0 and s.logical_h > 0) {
+                s.ensureSize(@max(1, s.logical_w * bs), @max(1, s.logical_h * bs)) catch {};
+            }
+            s.dirty = true;
+        }
+    }
+
+    /// Returns a short diagnostic string describing the Wayland display error, if any.
+    pub fn formatDisconnectReason(self: *const Client, buf: []u8) []const u8 {
+        const err = c.wl_display_get_error(self.display);
+        if (err == 0) return "compositor closed connection";
+        if (err == @backingInt(std.posix.E.PROTO)) {
+            var iface: ?*const c.wl_interface = null;
+            var obj_id: u32 = 0;
+            const code = c.wl_display_get_protocol_error(self.display, &iface, &obj_id);
+            const name: []const u8 = if (iface) |inf| std.mem.span(@as([*:0]const u8, @ptrCast(inf.*.name))) else "unknown";
+            return std.fmt.bufPrint(buf, "Wayland protocol error on {s}@{d} code={d}", .{ name, obj_id, code }) catch "Wayland protocol error";
+        }
+        return std.fmt.bufPrint(buf, "Wayland display error errno={d}", .{err}) catch "Wayland display error";
+    }
+
     /// Prepares to poll: flush outgoing requests. Returns false on disconnect.
     pub fn prepareRead(self: *Client) bool {
         while (c.wl_display_prepare_read(self.display) != 0) {
@@ -287,8 +337,13 @@ pub const Client = struct {
                 return false;
             }
         }
-        if (c.wl_display_flush(self.display) < 0 and std.posix.errno(-1) != .AGAIN) {
-            // flush errors other than EAGAIN mean disconnect
+        if (c.wl_display_flush(self.display) < 0) {
+            const e = std.c._errno().*;
+            if (e != @backingInt(std.posix.E.AGAIN) and e != @backingInt(std.posix.E.PIPE)) {
+                c.wl_display_cancel_read(self.display);
+                self.disconnected = true;
+                return false;
+            }
         }
         return true;
     }
@@ -345,9 +400,13 @@ fn registryGlobal(data: ?*anyopaque, registry: ?*c.wl_registry, name: u32, iface
         }
     } else if (std.mem.eql(u8, iname, "wl_output")) {
         const out: *c.wl_output = @ptrCast(c.wl_registry_bind(registry, name, &c.wl_output_interface, @min(version, 3)));
-        self.outputs.append(self.alloc, .{ .output = out, .name = name }) catch {};
-        const idx = self.outputs.items.len - 1;
-        _ = c.wl_output_add_listener(out, &output_listener, &self.outputs.items[idx]);
+        const info = self.alloc.create(OutputInfo) catch return;
+        info.* = .{ .output = out, .name = name };
+        self.outputs.append(self.alloc, info) catch {
+            self.alloc.destroy(info);
+            return;
+        };
+        _ = c.wl_output_add_listener(out, &output_listener, info);
     } else if (std.mem.eql(u8, iname, "zwlr_layer_shell_v1")) {
         const v = @min(version, 4);
         self.layer_shell = @ptrCast(c.wl_registry_bind(registry, name, &c.zwlr_layer_shell_v1_interface, v));

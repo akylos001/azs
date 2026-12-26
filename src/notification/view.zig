@@ -276,8 +276,9 @@ pub fn drawCenter(cv: *Canvas, font: *font_mod.Font, theme: *const theme_mod.The
     _ = cjk;
     var hits = Hits{};
     cv.clear(0x00000000);
-    const W = cv.width;
-    const H = cv.height;
+    const b = cv.bounds();
+    const W = b.w;
+    const H = b.h;
     (widgets.Popup{ .rect = .{ .x = 0, .y = 0, .w = W, .h = H } }).draw(cv, theme);
 
     const title: []const u8 = "通知中心";

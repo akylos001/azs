@@ -49,10 +49,18 @@ fn writeOut(comptime fmt: []const u8, args: anytype) void {
     _ = sys.c.write(1, s.ptr, s.len);
 }
 
+fn logFile(msg: []const u8) void {
+    const fd = sys.c.open("/tmp/azs.log", 1 | 0o100 | 0o2000, @as(c_uint, 0o644)); // WRONLY|CREAT|APPEND
+    if (fd < 0) return;
+    defer _ = sys.c.close(fd);
+    _ = sys.c.write(fd, msg.ptr, msg.len);
+}
+
 fn writeErr(comptime fmt: []const u8, args: anytype) void {
     var buf: [4096]u8 = undefined;
     const s = std.fmt.bufPrint(&buf, fmt, args) catch return;
     _ = sys.c.write(2, s.ptr, s.len);
+    logFile(s);
 }
 
 var stop_flag: bool = false;
@@ -201,7 +209,11 @@ fn runShell(alloc: std.mem.Allocator, sh: *shell_mod.Shell) !void {
         }
         const timeout = sh.tick();
         client.renderDirty();
-        if (!client.prepareRead()) break;
+        if (!client.prepareRead()) {
+            var rbuf: [256]u8 = undefined;
+            writeErr("azs: exiting (prepareRead): {s}\n", .{client.formatDisconnectReason(&rbuf)});
+            break;
+        }
         var fds: [2]sys.PollFd = .{
             .{ .fd = client.fd(), .events = sys.POLLIN, .revents = 0 },
             .{ .fd = sh.dbus.?.fd() orelse -1, .events = sys.POLLIN, .revents = 0 },
@@ -212,8 +224,16 @@ fn runShell(alloc: std.mem.Allocator, sh: *shell_mod.Shell) !void {
         } else {
             client.cancelRead();
         }
-        if (fds[0].revents & (sys.POLLHUP | sys.POLLERR) != 0) break;
-        if (client.disconnected) break;
+        if (fds[0].revents & (sys.POLLHUP | sys.POLLERR) != 0) {
+            var rbuf: [256]u8 = undefined;
+            writeErr("azs: exiting (poll HUP/ERR): {s}\n", .{client.formatDisconnectReason(&rbuf)});
+            break;
+        }
+        if (client.disconnected) {
+            var rbuf: [256]u8 = undefined;
+            writeErr("azs: exiting (disconnected): {s}\n", .{client.formatDisconnectReason(&rbuf)});
+            break;
+        }
         if (pr > 0 and fds[1].fd >= 0) {
             if (sh.dbus.?.dispatch()) {
                 sh.updateToastsPublic();

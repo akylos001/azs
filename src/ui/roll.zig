@@ -9,6 +9,14 @@ const font_mod = @import("font.zig");
 pub const duration_ms: i64 = 320;
 pub const max_len: usize = 96;
 
+/// Truncate `text` to at most `max_bytes` without splitting a multi-byte UTF-8 sequence.
+fn utf8Truncate(text: []const u8, max_bytes: usize) []const u8 {
+    if (text.len <= max_bytes) return text;
+    var end: usize = max_bytes;
+    while (end > 0 and (text[end] & 0xC0) == 0x80) end -= 1;
+    return text[0..end];
+}
+
 pub const Roll = struct {
     cur: [max_len]u8 = @splat(0),
     cur_len: usize = 0,
@@ -28,9 +36,10 @@ pub const Roll = struct {
     /// Records a new value. Returns true when the value changed (and an
     /// animation started). The first value is shown without animation.
     pub fn set(self: *Roll, text: []const u8, now_ms: i64) bool {
-        const t = text[0..@min(text.len, max_len)];
+        const t = utf8Truncate(text, max_len);
         if (self.initialized and std.mem.eql(u8, self.current(), t)) return false;
-        if (self.initialized) {
+        const was_init = self.initialized;
+        if (was_init) {
             @memcpy(self.prev[0..self.cur_len], self.cur[0..self.cur_len]);
             self.prev_len = self.cur_len;
             self.started_ms = now_ms;
@@ -38,19 +47,21 @@ pub const Roll = struct {
         @memcpy(self.cur[0..t.len], t);
         self.cur_len = t.len;
         self.initialized = true;
-        return self.started_ms == now_ms and self.initialized and self.prev_len > 0;
+        return was_init and self.prev_len > 0;
     }
 
     pub fn animating(self: *const Roll, now_ms: i64) bool {
-        return self.prev_len > 0 and now_ms - self.started_ms < duration_ms and now_ms >= self.started_ms;
+        if (self.prev_len == 0 or now_ms < self.started_ms) return false;
+        const dt = std.math.sub(i64, now_ms, self.started_ms) catch return false;
+        return dt < duration_ms;
     }
 
     /// Eased progress 0..1 (ease-out cubic).
     pub fn progress(self: *const Roll, now_ms: i64) f32 {
         if (self.prev_len == 0) return 1;
-        const dt = now_ms - self.started_ms;
+        if (now_ms <= self.started_ms) return 0;
+        const dt = std.math.sub(i64, now_ms, self.started_ms) catch return 1;
         if (dt >= duration_ms) return 1;
-        if (dt <= 0) return 0;
         const x: f32 = @as(f32, @floatFromInt(dt)) / @as(f32, @floatFromInt(duration_ms));
         const u = 1 - x;
         return 1 - u * u * u;
@@ -70,7 +81,9 @@ fn countCodepoints(s: []const u8) usize {
 
 /// Draws `roll` vertically centered in `r`, starting at x. Returns the width.
 pub fn draw(cv: *canvas_mod.Canvas, font: *font_mod.Font, x: i32, r: canvas_mod.Rect, roll: *const Roll, now_ms: i64, col: canvas_mod.Color) i32 {
+    if (r.w <= 0 or r.h <= 0) return 0;
     const cur = roll.current();
+    if (cur.len == 0) return 0;
     const t = roll.progress(now_ms);
     const prev = roll.previous();
     if (t >= 1 or prev.len == 0 or countCodepoints(prev) != countCodepoints(cur)) {
@@ -125,4 +138,21 @@ test "roll: first value snaps, later changes animate then settle" {
     try std.testing.expect(!r.set("46%", 2100));
     try std.testing.expectEqualStrings("45%", r.previous());
     try std.testing.expectEqualStrings("46%", r.current());
+}
+
+test "roll: handles negative time delta, extreme overflow, and UTF-8 truncation safely" {
+    var r = Roll{};
+    _ = r.set("内存 42%", 1000);
+    _ = r.set("内存 48%", 2000);
+    try std.testing.expect(!r.animating(1500));
+    try std.testing.expectEqual(@as(f32, 0), r.progress(1500));
+    try std.testing.expect(!r.animating(std.math.minInt(i64)));
+    try std.testing.expectEqual(@as(f32, 0), r.progress(std.math.minInt(i64)));
+    try std.testing.expect(!r.animating(std.math.maxInt(i64)));
+    try std.testing.expectEqual(@as(f32, 1), r.progress(std.math.maxInt(i64)));
+
+    // Long Chinese string (> max_len bytes) must remain valid UTF-8.
+    const long_zh = "周六十二月二十六日系统状态监控信息超长文本测试一二三四五六七八九十甲乙丙丁戊己庚辛壬癸子丑寅卯辰巳午未申酉戌亥";
+    _ = r.set(long_zh, 3000);
+    try std.testing.expect(std.unicode.utf8ValidateSlice(r.current()));
 }

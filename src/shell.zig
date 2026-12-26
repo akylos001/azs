@@ -280,13 +280,15 @@ pub const Shell = struct {
     pub fn applyScale(self: *Shell) void {
         const next = config_mod.effectiveScale(self.cfg.ui_scale, self.output_w, self.output_scale);
         self.scale = next;
-        const fs: u32 = @intFromFloat(@round(@as(f32, @floatFromInt(self.cfg.font_size)) * next));
+        const buf_scale: i32 = @max(1, self.output_scale);
+        const render_scale: f32 = next * @as(f32, @floatFromInt(buf_scale));
+        const fs: u32 = @intFromFloat(@round(@as(f32, @floatFromInt(self.cfg.font_size)) * render_scale));
         self.font.setSize(@max(6, fs));
-        self.font.ui_scale = next;
-        if (self.icon_cache) |*ic| ic.setSize(@max(8, self.px(app_icons.icon_size)));
+        self.font.ui_scale = render_scale;
+        const icon_px: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(app_icons.icon_size)) * render_scale));
+        if (self.icon_cache) |*ic| ic.setSize(@max(8, icon_px));
         if (self.client) |cl| {
-            cl.ui_scale = next;
-            for (cl.surfaces.items) |sf| sf.ui_scale = next;
+            cl.setBufferScale(buf_scale, render_scale);
         }
         self.applyPanelSize();
         self.resizePopups();
@@ -349,7 +351,7 @@ pub const Shell = struct {
             .keyboard = .exclusive,
             .namespace = "azs-settings",
         }) catch return;
-        self.settings_surface.?.ui_scale = self.scale;
+        self.settings_surface.?.ui_scale = self.scale * @as(f32, @floatFromInt(@max(1, self.output_scale)));
         self.settings_open = true;
         self.mark(self.panel);
     }
@@ -482,9 +484,11 @@ pub const Shell = struct {
         const size = notif_ui.stackSize(active);
         const h = size.h;
         const w = size.w;
+        const pw = self.px(w);
+        const ph = self.px(h);
         if (self.toast_surface) |s| {
-            if (s.height != h or s.width != w) {
-                c.zwlr_layer_surface_v1_set_size(s.layer_surface, @intCast(self.px(w)), @intCast(self.px(h)));
+            if (s.logical_h != ph or s.logical_w != pw) {
+                c.zwlr_layer_surface_v1_set_size(s.layer_surface, @intCast(pw), @intCast(ph));
                 c.wl_surface_commit(s.wl_surface);
             }
             s.dirty = true;
@@ -568,7 +572,8 @@ pub const Shell = struct {
                 self.launcher.hover = self.hover_launcher;
                 if (self.icon_cache == null) {
                     self.icon_cache = app_icons.Cache.init(self.alloc);
-                    self.icon_cache.?.setSize(@max(8, self.px(app_icons.icon_size)));
+                    const icon_px: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(app_icons.icon_size)) * self.scale * @as(f32, @floatFromInt(@max(1, self.output_scale)))));
+                    self.icon_cache.?.setSize(@max(8, icon_px));
                 }
                 if (self.icon_cache) |*ic| self.launcher.icon_cache = ic;
                 self.launcher.drawOverlay(self.alloc, cv, &self.font, &self.theme, self.apps, self.cfg.launcher_width);
@@ -1022,7 +1027,7 @@ pub const Shell = struct {
         var changed = false;
         if (self.store.tick(now)) {
             changed = true;
-            self.dbus.?.flushClosed();
+            if (self.dbus) |*d| d.flushClosed();
         }
         if (now - self.last_status_ms >= 2000) {
             self.refreshStatus();
@@ -1054,7 +1059,10 @@ pub const Shell = struct {
             self.updateToasts();
         }
         var timeout: i32 = 1000;
-        if (self.store.nextExpiryIn(now)) |e| timeout = @intCast(@min(@as(i64, timeout), e + 20));
+        if (self.store.nextExpiryIn(now)) |e| {
+            const clamped = std.math.clamp(e, 0, 1000);
+            timeout = @intCast(@min(@as(i64, timeout), clamped + 20));
+        }
         // While a toast slides in or a status-bar number rolls, redraw at ~60 fps.
         // When idle nothing animates, so the loop keeps its normal 1 s cadence.
         if (notif_ui.slideAnimating(&self.store, now) or self.rolls.animating(now)) {
