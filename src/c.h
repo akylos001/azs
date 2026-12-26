@@ -8,3 +8,4 @@
 #include FT_FREETYPE_H
 #include <fontconfig/fontconfig.h>
 #include <dbus/dbus.h>
+#include <png.h>

@@ -102,7 +102,7 @@ pub fn draw(a: DrawArgs) Hits {
         std.fmt.bufPrint(&buf, "Volume: {d}%", .{st.volume.percent}) catch "Volume";
     _ = font.drawTextCenteredY(cv, pad, .{ .x = pad, .y = y, .w = width - 2 * pad, .h = 24 }, vol_txt, th.foreground);
     y += 26;
-    button(a, &hits, .volume_down, .{ .x = pad, .y = y, .w = 32, .h = 30 }, "−", false);
+    button(a, &hits, .volume_down, .{ .x = pad, .y = y, .w = 32, .h = 30 }, "-", false);
     button(a, &hits, .volume_up, .{ .x = width - pad - 32 - 64 - 8, .y = y, .w = 32, .h = 30 }, "+", false);
     button(a, &hits, .volume_mute, .{ .x = width - pad - 64, .y = y, .w = 64, .h = 30 }, if (st.volume.muted) "Unmute" else "Mute", st.volume.muted);
     const vs = Rect{ .x = pad + 42, .y = y, .w = width - pad - 32 - 64 - 8 - (pad + 42) - 12, .h = 30 };
@@ -119,7 +119,7 @@ pub fn draw(a: DrawArgs) Hits {
         "Brightness: unavailable";
     _ = font.drawTextCenteredY(cv, pad, .{ .x = pad, .y = y, .w = width - 2 * pad, .h = 24 }, br_txt, th.foreground);
     y += 26;
-    button(a, &hits, .brightness_down, .{ .x = pad, .y = y, .w = 32, .h = 30 }, "−", false);
+    button(a, &hits, .brightness_down, .{ .x = pad, .y = y, .w = 32, .h = 30 }, "-", false);
     button(a, &hits, .brightness_up, .{ .x = width - pad - 32, .y = y, .w = 32, .h = 30 }, "+", false);
     const bs = Rect{ .x = pad + 42, .y = y, .w = width - 2 * pad - 84, .h = 30 };
     (widgets.Slider{ .value = st.brightness.percent }).draw(cv, th, bs);

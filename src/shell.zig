@@ -14,6 +14,7 @@ const panel_mod = @import("panel/panel.zig");
 const launcher_mod = @import("launcher/launcher.zig");
 const desktop = @import("launcher/desktop.zig");
 const launch = @import("launcher/launch.zig");
+const app_icons = @import("launcher/icons.zig");
 const notif_ui = @import("notification/view.zig");
 const store_mod = @import("notification/store.zig");
 const dbus_server = @import("notification/dbus.zig");
@@ -47,6 +48,7 @@ pub const Shell = struct {
 
     apps: []desktop.App = &.{},
     launcher: launcher_mod.Launcher = .{},
+    icon_cache: ?app_icons.Cache = null,
     store: store_mod.Store,
     dbus: ?dbus_server.Server = null,
     cc: control.State = .{},
@@ -103,6 +105,7 @@ pub const Shell = struct {
         self.store.deinit();
         desktop.freeApps(self.alloc, self.apps);
         self.launcher.deinit(self.alloc);
+        if (self.icon_cache) |*ic| ic.deinit();
         self.font.deinit();
     }
 
@@ -174,13 +177,12 @@ pub const Shell = struct {
         self.launcher.refilter(self.alloc, self.apps);
         self.launcher.list.selected = 0;
         self.launcher.list.scroll = 0;
-        const rows: i32 = @intCast(@min(self.launcher.matches.len, 8));
-        const h = launcher_mod.heightFor(rows);
         self.launcher_surface = client.createLayerSurface(tag_launcher, .{
             .layer = .overlay,
-            .anchor = 0,
-            .width = self.cfg.launcher_width,
-            .height = h,
+            .anchor = wl.anchor_top | wl.anchor_bottom | wl.anchor_left | wl.anchor_right,
+            .exclusive_zone = -1,
+            .width = 0,
+            .height = 0,
             .keyboard = .exclusive,
             .namespace = "azs-launcher",
         }) catch |e| {
@@ -278,12 +280,7 @@ pub const Shell = struct {
 
     fn resizeLauncher(self: *Shell) void {
         const s = self.launcher_surface orelse return;
-        const rows: i32 = @intCast(@min(self.launcher.matches.len, 8));
-        const h = launcher_mod.heightFor(rows);
-        if (s.height != h or !s.configured) {
-            c.zwlr_layer_surface_v1_set_size(s.layer_surface, @intCast(self.cfg.launcher_width), @intCast(h));
-            c.wl_surface_commit(s.wl_surface);
-        }
+        // Fullscreen overlay: the panel is centered while drawing.
         s.dirty = true;
     }
 
@@ -326,7 +323,9 @@ pub const Shell = struct {
             },
             tag_launcher => {
                 self.launcher.hover = self.hover_launcher;
-                self.launcher.draw(self.alloc, cv, &self.font, &self.theme, self.apps);
+                if (self.icon_cache == null) self.icon_cache = app_icons.Cache.init(self.alloc);
+                if (self.icon_cache) |*ic| self.launcher.icon_cache = ic;
+                self.launcher.drawOverlay(self.alloc, cv, &self.font, &self.theme, self.apps, self.cfg.launcher_width);
             },
             tag_control => {
                 self.cc_hits = cc_ui.draw(.{
@@ -362,9 +361,10 @@ pub const Shell = struct {
                 }
             },
             tag_launcher => {
-                const idx = self.launcher.list.indexAt(x, y, self.launcher.matches.len);
+                const idx = self.launcher.indexAt(x, y);
                 if (idx != self.hover_launcher) {
                     self.hover_launcher = idx;
+                    if (idx) |i| self.launcher.list.selected = i;
                     self.mark(self.launcher_surface);
                 }
             },
@@ -413,7 +413,8 @@ pub const Shell = struct {
         const self: *Shell = @ptrCast(@alignCast(ctx));
         const dir: i32 = if (dy > 0) 1 else if (dy < 0) -1 else 0;
         if (tag == tag_launcher) {
-            self.launcher.move(dir);
+            self.launcher.wheel(dy);
+            self.hover_launcher = null;
             self.mark(self.launcher_surface);
         } else if (tag == tag_notifications) {
             const count = self.store.items.items.len;
@@ -463,7 +464,12 @@ pub const Shell = struct {
                 self.mark(self.panel);
             },
             tag_launcher => {
-                if (self.launcher.list.indexAt(x, y, self.launcher.matches.len)) |idx| {
+                if (button != .left) return;
+                if (!self.launcher.panelContains(x, y)) {
+                    self.toggleLauncher();
+                    return;
+                }
+                if (self.launcher.indexAt(x, y)) |idx| {
                     self.launcher.list.selected = idx;
                     self.activateLauncher();
                 }

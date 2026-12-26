@@ -21,12 +21,21 @@ const Glyph = struct {
 const Face = struct {
     face: c.FT_Face,
     path: []u8,
+    index: i32,
+};
+
+pub const max_faces = 8;
+
+pub const Match = struct {
+    path: []u8,
+    index: i32,
 };
 
 pub const Font = struct {
     alloc: std.mem.Allocator,
     lib: c.FT_Library = null,
-    faces: [2]?Face = .{ null, null },
+    faces: [max_faces]?Face = @splat(null),
+    face_count: usize = 0,
     size_px: u32,
     cache: std.AutoHashMap(u32, Glyph),
     family: []u8,
@@ -42,18 +51,33 @@ pub const Font = struct {
             f.lib = null;
             return f;
         }
-        if (discover(alloc, preferred_family, false)) |p| {
-            f.loadFace(0, p);
-            alloc.free(p);
+        // Primary UI/Latin face first, then an explicit CJK fallback chain.
+        if (discoverMatch(alloc, preferred_family, false)) |m| {
+            f.addFace(m);
+            alloc.free(m.path);
         }
-        if (discover(alloc, "sans-serif", true)) |p| {
-            if (f.faces[0] == null or !std.mem.eql(u8, f.faces[0].?.path, p)) f.loadFace(1, p);
-            alloc.free(p);
+        const queries = [_]struct { name: []const u8, cjk: bool }{
+            .{ .name = "sans-serif:lang=zh-cn", .cjk = true },
+            .{ .name = "Noto Sans CJK SC", .cjk = true },
+            .{ .name = "Source Han Sans SC", .cjk = true },
+            .{ .name = "Source Han Sans CN", .cjk = true },
+            .{ .name = "WenQuanYi Micro Hei", .cjk = true },
+            .{ .name = "WenQuanYi Zen Hei", .cjk = true },
+            .{ .name = "Noto Sans CJK TC", .cjk = true },
+            .{ .name = "Noto Sans CJK JP", .cjk = true },
+            .{ .name = "DejaVu Sans", .cjk = false },
+            .{ .name = "sans-serif", .cjk = false },
+        };
+        for (queries) |q| {
+            if (f.face_count >= max_faces) break;
+            if (discoverMatch(alloc, q.name, q.cjk)) |m| {
+                // Only keep faces that actually contain CJK when the query asked for it,
+                // otherwise Fontconfig happily returns the Latin default.
+                if (!q.cjk or f.fileHasChar(m, 0x4E2D)) f.addFace(m);
+                alloc.free(m.path);
+            }
         }
-        if (f.faces[0] == null and f.faces[1] != null) {
-            f.faces[0] = f.faces[1];
-            f.faces[1] = null;
-        }
+        f.addKnownCjkFiles();
         if (f.faces[0]) |fc| {
             alloc.free(f.family);
             f.family = alloc.dupe(u8, if (fc.face.*.family_name) |fn_| std.mem.span(@as([*:0]const u8, @ptrCast(fn_))) else "unknown") catch @constCast("unknown");
@@ -61,17 +85,124 @@ pub const Font = struct {
         return f;
     }
 
-    fn loadFace(self: *Font, idx: usize, path: []const u8) void {
-        const pz = self.alloc.dupeSentinel(u8, path, 0) catch return;
+    fn hasFace(self: *const Font, path: []const u8, index: i32) bool {
+        for (self.faces) |f| if (f) |fc| {
+            if (fc.index == index and std.mem.eql(u8, fc.path, path)) return true;
+        };
+        return false;
+    }
+
+    fn addFace(self: *Font, m: Match) void {
+        if (self.face_count >= max_faces) return;
+        if (self.hasFace(m.path, m.index)) return;
+        const pz = self.alloc.dupeSentinel(u8, m.path, 0) catch return;
         defer self.alloc.free(pz);
         var face: c.FT_Face = null;
-        if (c.FT_New_Face(self.lib, pz.ptr, 0, &face) != 0) return;
+        if (c.FT_New_Face(self.lib, pz.ptr, m.index, &face) != 0) return;
         _ = c.FT_Set_Pixel_Sizes(face, 0, self.size_px);
-        const copy = self.alloc.dupe(u8, path) catch {
+        const copy = self.alloc.dupe(u8, m.path) catch {
             _ = c.FT_Done_Face(face);
             return;
         };
-        self.faces[idx] = .{ .face = face, .path = copy };
+        self.faces[self.face_count] = .{ .face = face, .path = copy, .index = m.index };
+        self.face_count += 1;
+    }
+
+    fn fileHasChar(self: *Font, m: Match, cp: u32) bool {
+        if (self.lib == null) return false;
+        const pz = self.alloc.dupeSentinel(u8, m.path, 0) catch return false;
+        defer self.alloc.free(pz);
+        var face: c.FT_Face = null;
+        if (c.FT_New_Face(self.lib, pz.ptr, m.index, &face) != 0) return false;
+        defer _ = c.FT_Done_Face(face);
+        return c.FT_Get_Char_Index(face, cp) != 0;
+    }
+
+    /// Fontconfig may not be configured, so also probe well-known CJK font files.
+    fn addKnownCjkFiles(self: *Font) void {
+        if (self.supportsCjk()) return;
+        const home = @import("../sys.zig").getenv("HOME");
+        const known = [_][]const u8{
+            "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+            "/usr/share/fonts/noto/NotoSansCJK-Regular.ttc",
+            "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+            "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
+            "/usr/share/fonts/OTF/SourceHanSansSC-Regular.otf",
+            "/usr/share/fonts/adobe-source-han-sans/SourceHanSansSC-Regular.otf",
+            "/usr/share/fonts/wenquanyi/wqy-microhei/wqy-microhei.ttc",
+            "/usr/share/fonts/wenquanyi/wqy-zenhei/wqy-zenhei.ttc",
+            "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+            "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+            "/usr/share/fonts/truetype/arphic/uming.ttc",
+            "/usr/share/fonts/cjkuni-uming/uming.ttc",
+        };
+        for (known) |path| self.addCjkFile(path);
+        if (home) |h| {
+            var buf: [std.fs.max_path_bytes]u8 = undefined;
+            const hs = h;
+            if (std.fmt.bufPrint(&buf, "{s}/.local/share/fonts/NotoSansCJK-Regular.ttc", .{hs})) |pp| {
+                self.addCjkFile(pp);
+            } else |_| {}
+        }
+    }
+
+    fn addCjkFile(self: *Font, path: []const u8) void {
+        if (self.supportsCjk() or self.face_count >= max_faces or self.lib == null) return;
+        const pz = self.alloc.dupeSentinel(u8, path, 0) catch return;
+        defer self.alloc.free(pz);
+        var probe: c.FT_Face = null;
+        if (c.FT_New_Face(self.lib, pz.ptr, 0, &probe) != 0) return;
+        const n: i32 = @intCast(@max(probe.*.num_faces, 1));
+        _ = c.FT_Done_Face(probe);
+        var best: ?i32 = null;
+        var i: i32 = 0;
+        while (i < n) : (i += 1) {
+            var face: c.FT_Face = null;
+            if (c.FT_New_Face(self.lib, pz.ptr, i, &face) != 0) continue;
+            const has = c.FT_Get_Char_Index(face, 0x4E2D) != 0;
+            const fam = if (face.*.family_name) |fn_| std.mem.span(@as([*:0]const u8, @ptrCast(fn_))) else "";
+            const sc = std.mem.indexOf(u8, fam, "SC") != null or std.mem.indexOf(u8, fam, "CN") != null;
+            _ = c.FT_Done_Face(face);
+            if (!has) continue;
+            if (sc) {
+                best = i;
+                break;
+            }
+            if (best == null) best = i;
+        }
+        if (best) |idx| self.addFace(.{ .path = @constCast(path), .index = idx });
+    }
+
+    /// Ask Fontconfig for any installed font that covers `cp` and load it.
+    fn loadDynamicFallback(self: *Font, cp: u21) void {
+        if (self.face_count >= max_faces or self.lib == null) return;
+        _ = c.FcInit();
+        const pat = c.FcPatternCreate() orelse return;
+        defer c.FcPatternDestroy(pat);
+        const cs = c.FcCharSetCreate() orelse return;
+        defer c.FcCharSetDestroy(cs);
+        _ = c.FcCharSetAddChar(cs, cp);
+        _ = c.FcPatternAddCharSet(pat, "charset", cs);
+        _ = c.FcConfigSubstitute(null, pat, c.FcMatchPattern);
+        c.FcDefaultSubstitute(pat);
+        var result: c.FcResult = undefined;
+        const set = c.FcFontSort(null, pat, c.FcTrue, null, &result) orelse return;
+        defer c.FcFontSetDestroy(set);
+        const n: usize = @intCast(@max(set.*.nfont, 0));
+        var i: usize = 0;
+        while (i < n and i < 16) : (i += 1) {
+            const fp = set.*.fonts[i];
+            var file: [*c]c.FcChar8 = null;
+            if (c.FcPatternGetString(fp, "file", 0, &file) != c.FcResultMatch or file == null) continue;
+            var idx: c_int = 0;
+            _ = c.FcPatternGetInteger(fp, "index", 0, &idx);
+            const path = std.mem.span(@as([*:0]const u8, @ptrCast(file)));
+            const before = self.face_count;
+            self.addFace(.{ .path = @constCast(path), .index = @as(i32, idx) & 0xFFFF });
+            if (self.face_count == before) continue;
+            const fc = self.faces[self.face_count - 1].?;
+            if (c.FT_Get_Char_Index(fc.face, cp) != 0) return;
+        }
     }
 
     pub fn deinit(self: *Font) void {
@@ -111,8 +242,36 @@ pub const Font = struct {
     }
 
     pub fn fallbackPath(self: *const Font) []const u8 {
+        for (self.faces[1..]) |f| if (f) |fc| {
+            if (c.FT_Get_Char_Index(fc.face, 0x4E2D) != 0) return fc.path;
+        };
         if (self.faces[1]) |f| return f.path;
         return "(none)";
+    }
+
+    pub fn faceCount(self: *const Font) usize {
+        return self.face_count;
+    }
+
+    /// True when some loaded face has a glyph for `cp`.
+    pub fn hasGlyph(self: *Font, cp: u21) bool {
+        for (self.faces) |f| if (f) |fc| {
+            if (c.FT_Get_Char_Index(fc.face, cp) != 0) return true;
+        };
+        return false;
+    }
+
+    /// Number of inked pixels a string rasterizes to (0 means nothing visible).
+    pub fn inkOf(self: *Font, text: []const u8) usize {
+        var ink: usize = 0;
+        var it = Utf8Iterator{ .bytes = text };
+        while (it.next()) |cp| {
+            const g = self.glyph(cp) orelse continue;
+            for (g.bitmap) |v| {
+                if (v > 32) ink += 1;
+            }
+        }
+        return ink;
     }
 
     pub fn supportsCjk(self: *const Font) bool {
@@ -144,15 +303,41 @@ pub const Font = struct {
         if (self.faces[0] == null) return null;
         var chosen: u8 = 0;
         var index: c.FT_UInt = 0;
+        var found = false;
         for (self.faces, 0..) |f, i| {
             if (f) |fc| {
                 const gi = c.FT_Get_Char_Index(fc.face, cp);
                 if (gi != 0) {
                     index = gi;
                     chosen = @intCast(i);
+                    found = true;
                     break;
                 }
             }
+        }
+        if (!found and cp > 0x7F) {
+            self.loadDynamicFallback(cp);
+            for (self.faces, 0..) |f, i| {
+                if (f) |fc| {
+                    const gi = c.FT_Get_Char_Index(fc.face, cp);
+                    if (gi != 0) {
+                        index = gi;
+                        chosen = @intCast(i);
+                        found = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if (!found and cp != 0x20 and cp != 0x09) {
+            // No installed font has this character: draw nothing rather than a .notdef box.
+            const data = self.alloc.alloc(u8, 0) catch return null;
+            const gl = Glyph{ .w = 0, .h = 0, .left = 0, .top = 0, .advance = @intCast(self.size_px / 2), .bitmap = data, .face = 0 };
+            self.cache.put(cp, gl) catch {
+                self.alloc.free(data);
+                return null;
+            };
+            return self.cache.getPtr(cp);
         }
         const face = (self.faces[chosen] orelse self.faces[0].?).face;
         if (index == 0) index = c.FT_Get_Char_Index(face, cp);
@@ -174,6 +359,16 @@ pub const Font = struct {
                         const byte = bm.buffer[src_row + @as(usize, @intCast(x >> 3))];
                         const bit: u3 = @intCast(7 - @mod(x, 8));
                         data[di] = if ((byte >> bit) & 1 == 1) 255 else 0;
+                    } else if (bm.pixel_mode == c.FT_PIXEL_MODE_BGRA) {
+                        data[di] = bm.buffer[src_row + @as(usize, @intCast(x)) * 4 + 3];
+                    } else if (bm.pixel_mode == c.FT_PIXEL_MODE_GRAY2) {
+                        const byte = bm.buffer[src_row + @as(usize, @intCast(x >> 2))];
+                        const shift: u3 = @intCast((3 - @mod(x, 4)) * 2);
+                        data[di] = @as(u8, (byte >> shift) & 3) * 85;
+                    } else if (bm.pixel_mode == c.FT_PIXEL_MODE_GRAY4) {
+                        const byte = bm.buffer[src_row + @as(usize, @intCast(x >> 1))];
+                        const shift: u3 = @intCast((1 - @mod(x, 2)) * 4);
+                        data[di] = @as(u8, (byte >> shift) & 15) * 17;
                     } else {
                         data[di] = bm.buffer[src_row + @as(usize, @intCast(x))];
                     }
@@ -322,6 +517,12 @@ pub const Utf8Iterator = struct {
 
 /// Uses Fontconfig to find a font file. `cjk` requests Simplified Chinese coverage.
 pub fn discover(alloc: std.mem.Allocator, family: []const u8, cjk: bool) ?[]u8 {
+    const m = discoverMatch(alloc, family, cjk) orelse return null;
+    return m.path;
+}
+
+/// Like `discover`, but also returns the face index inside a font collection (.ttc).
+pub fn discoverMatch(alloc: std.mem.Allocator, family: []const u8, cjk: bool) ?Match {
     _ = c.FcInit();
     const fam = alloc.dupeSentinel(u8, if (family.len == 0) "sans-serif" else family, 0) catch return null;
     defer alloc.free(fam);
@@ -338,8 +539,12 @@ pub fn discover(alloc: std.mem.Allocator, family: []const u8, cjk: bool) ?[]u8 {
     defer c.FcPatternDestroy(m);
     var file: [*c]c.FcChar8 = null;
     if (c.FcPatternGetString(m, "file", 0, &file) != c.FcResultMatch or file == null) return null;
+    var idx: c_int = 0;
+    _ = c.FcPatternGetInteger(m, "index", 0, &idx);
+    // The low 16 bits of FC_INDEX are the face index; higher bits select named instances.
+    const face_index: i32 = @as(i32, idx) & 0xFFFF;
     const path = std.mem.span(@as([*:0]const u8, @ptrCast(file)));
-    return alloc.dupe(u8, path) catch null;
+    return .{ .path = alloc.dupe(u8, path) catch return null, .index = face_index };
 }
 
 // 5x7 bitmap font for ASCII 32..126 (fallback only).

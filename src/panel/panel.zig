@@ -5,6 +5,7 @@ const canvas_mod = @import("../ui/canvas.zig");
 const font_mod = @import("../ui/font.zig");
 const theme_mod = @import("../theme/theme.zig");
 const status = @import("status.zig");
+const icons = @import("../ui/icons.zig");
 
 pub const Rect = canvas_mod.Rect;
 pub const Canvas = canvas_mod.Canvas;
@@ -119,7 +120,7 @@ pub fn draw(a: DrawArgs) Hits {
     const lb = Rect{ .x = pad, .y = by, .w = bh + 4, .h = bh };
     const lbg = if (a.launcher_open) th.accent else if (a.hover == .launcher) th.surface_alt else 0x00000000;
     pill(cv, lb, lbg, th.corner_radius_small);
-    drawLauncherIcon(cv, lb, if (a.launcher_open) th.accent_foreground else th.foreground);
+    icons.draw(cv, .launcher, lb, if (a.launcher_open) th.accent_foreground else th.foreground);
     hits.launcher = lb;
 
     // Workspace pills
@@ -145,14 +146,14 @@ pub fn draw(a: DrawArgs) Hits {
     rx -= btn_w;
     const cb = Rect{ .x = rx, .y = by, .w = btn_w, .h = bh };
     pill(cv, cb, if (a.control_open) th.accent else if (a.hover == .control) th.surface_alt else 0x00000000, th.corner_radius_small);
-    drawSliders(cv, cb, if (a.control_open) th.accent_foreground else th.foreground, if (a.control_open) th.accent else th.surface);
+    icons.draw(cv, .sliders, cb, if (a.control_open) th.accent_foreground else th.foreground);
     hits.control = cb;
 
     // notifications
     rx -= btn_w + 2;
     const nb = Rect{ .x = rx, .y = by, .w = btn_w, .h = bh };
     pill(cv, nb, if (a.notif_open) th.accent else if (a.hover == .notifications) th.surface_alt else 0x00000000, th.corner_radius_small);
-    drawBell(cv, nb, if (a.notif_open) th.accent_foreground else if (a.dnd) th.muted else th.foreground);
+    icons.draw(cv, .bell, nb, if (a.notif_open) th.accent_foreground else if (a.dnd) th.muted else th.foreground);
     if (a.unread > 0) {
         cv.fillCircle(nb.x + nb.w - 6, nb.y + 6, 4, th.danger);
     }
@@ -168,15 +169,10 @@ pub fn draw(a: DrawArgs) Hits {
         const r = Rect{ .x = rx, .y = by, .w = tw, .h = bh };
         if (a.hover == .battery) pill(cv, r, th.surface_alt, th.corner_radius_small);
         // battery icon
-        const iw: i32 = 16;
-        const ih: i32 = 9;
+        const iw: i32 = 20;
         const ix = r.x + 2;
-        const iy = r.y + @divTrunc(r.h - ih, 2);
-        cv.strokeRoundedRect(.{ .x = ix, .y = iy, .w = iw, .h = ih }, 2, 1, th.muted);
-        cv.fillRect(.{ .x = ix + iw, .y = iy + 3, .w = 2, .h = 3 }, th.muted);
-        const fw = @divTrunc((iw - 4) * a.battery.percent, 100);
         const fc = if (a.battery.charging) th.success else if (a.battery.percent <= 15) th.danger else th.foreground;
-        if (fw > 0) cv.fillRect(.{ .x = ix + 2, .y = iy + 2, .w = fw, .h = ih - 4 }, fc);
+        icons.battery(cv, .{ .x = ix, .y = r.y, .w = iw, .h = r.h }, th.muted, a.battery.percent, a.battery.charging, fc);
         _ = font.drawTextCenteredY(cv, ix + iw + 5, r, txt, th.foreground);
         hits.battery = r;
     }
@@ -193,13 +189,10 @@ pub fn draw(a: DrawArgs) Hits {
         const r = Rect{ .x = rx, .y = by, .w = tw, .h = bh };
         if (a.hover == .volume) pill(cv, r, th.surface_alt, th.corner_radius_small);
         // speaker icon
-        const sx = r.x + 4;
-        const sy = r.y + @divTrunc(r.h, 2);
+        const sx = r.x + 2;
         const scol = if (a.volume.muted or !a.volume.available) th.muted else th.foreground;
-        cv.fillRect(.{ .x = sx, .y = sy - 3, .w = 3, .h = 6 }, scol);
-        cv.fillRoundedRect(.{ .x = sx + 3, .y = sy - 6, .w = 4, .h = 12 }, 1, scol);
-        if (!a.volume.muted and a.volume.available) cv.strokeRoundedRect(.{ .x = sx + 6, .y = sy - 5, .w = 6, .h = 10 }, 3, 1, scol);
-        _ = font.drawTextCenteredY(cv, sx + 15, r, txt, if (a.volume.muted) th.muted else th.foreground);
+        icons.draw(cv, if (a.volume.muted) .speaker_muted else .speaker, .{ .x = sx, .y = r.y, .w = 18, .h = r.h }, scol);
+        _ = font.drawTextCenteredY(cv, sx + 20, r, txt, if (a.volume.muted) th.muted else th.foreground);
         hits.volume = r;
     }
     {
@@ -214,15 +207,13 @@ pub fn draw(a: DrawArgs) Hits {
         const r = Rect{ .x = rx, .y = by, .w = tw, .h = bh };
         if (a.hover == .network) pill(cv, r, th.surface_alt, th.corner_radius_small);
         const ncol = if (a.network.kind == .offline) th.danger else th.success;
-        const nx = r.x + 6;
-        const ny = r.y + @divTrunc(r.h, 2);
-        if (a.network.kind == .wifi) {
-            cv.fillCircle(nx + 3, ny + 4, 2, ncol);
-            cv.strokeRoundedRect(.{ .x = nx - 1, .y = ny - 2, .w = 9, .h = 9 }, 4, 1, ncol);
-            cv.strokeRoundedRect(.{ .x = nx - 4, .y = ny - 6, .w = 15, .h = 14 }, 7, 1, ncol);
-        } else {
-            cv.fillCircle(nx + 3, ny, 4, ncol);
-        }
+        const nx = r.x + 2;
+        const net_icon: icons.Icon = switch (a.network.kind) {
+            .offline => .offline,
+            .wifi => .wifi,
+            else => .ethernet,
+        };
+        icons.draw(cv, net_icon, .{ .x = nx, .y = r.y, .w = 20, .h = r.h }, ncol);
         _ = font.drawTextCenteredY(cv, nx + 14, r, txt, th.foreground);
         hits.network = r;
     }

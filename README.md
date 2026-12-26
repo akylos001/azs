@@ -1,5 +1,7 @@
 # AZS — AZRNOS Shell
 
+当前版本：**0.1.1**
+
 AZS 是 AZRNOS 原生桌面 Shell，使用 Zig 编写，作为独立的 Wayland 客户端运行在合成器之上。
 当前阶段（V1.1 规范 · 阶段 1）先在 **Arch Linux + Niri** 上验证，之后运行在 AZC 上。
 

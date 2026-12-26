@@ -16,6 +16,7 @@ fn linkDeps(m: *std.Build.Module, layer_code: std.Build.LazyPath, xdg_code: std.
     m.linkSystemLibrary("freetype2", .{});
     m.linkSystemLibrary("fontconfig", .{});
     m.linkSystemLibrary("dbus-1", .{});
+    m.linkSystemLibrary("libpng", .{});
 }
 
 pub fn build(b: *std.Build) void {
@@ -47,7 +48,7 @@ pub fn build(b: *std.Build) void {
     const c_module = tc.createModule();
 
     const options = b.addOptions();
-    options.addOption([]const u8, "version", "0.1.0");
+    options.addOption([]const u8, "version", "0.1.1");
 
     const mod = b.createModule(.{
         .root_source_file = b.path("src/main.zig"),
