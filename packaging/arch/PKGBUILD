@@ -33,5 +33,6 @@ check() {
 package() {
   install -Dm755 "$srcdir/out/bin/azs" "$pkgdir/usr/bin/azs"
   install -Dm644 "$_root/README.md" "$pkgdir/usr/share/doc/azs/README.md"
+  install -Dm644 "$_root/LICENSE" "$pkgdir/usr/share/licenses/azs/LICENSE"
   install -Dm644 "$_root/CHANGELOG.md" "$pkgdir/usr/share/doc/azs/CHANGELOG.md"
 }
