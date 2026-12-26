@@ -1,0 +1,18 @@
+.{
+    .name = .azs,
+    .version = "0.1.0",
+    .fingerprint = 0xaa88c9ff59b40e5f,
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{},
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+        "tests",
+        "protocols",
+        "docs",
+        "packaging",
+        "README.md",
+        "CHANGELOG.md",
+    },
+}

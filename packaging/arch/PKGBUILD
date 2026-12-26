@@ -1,0 +1,37 @@
+# Maintainer: Akylos
+# Build from a checkout: cd azs/packaging/arch && makepkg -si
+pkgname=azs
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="AZRNOS Shell - native desktop shell for Niri and AZC"
+arch=('x86_64' 'aarch64')
+license=('MIT')
+depends=('wayland' 'libxkbcommon' 'freetype2' 'fontconfig' 'dbus')
+optdepends=('pipewire: volume control via wpctl'
+            'brightnessctl: backlight control'
+            'networkmanager: Wi-Fi toggle via nmcli'
+            'power-profiles-daemon: power mode switching'
+            'libnotify: notify-send for testing notifications'
+            'noto-fonts-cjk: Chinese text rendering')
+makedepends=('zig>=0.17.1' 'wayland')
+options=('!debug')
+
+_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+
+build() {
+  cd "$_root"
+  export ZIG_GLOBAL_CACHE_DIR="$srcdir/zig-global-cache"
+  zig build -Doptimize=ReleaseSafe --prefix "$srcdir/out"
+}
+
+check() {
+  cd "$_root"
+  export ZIG_GLOBAL_CACHE_DIR="$srcdir/zig-global-cache"
+  zig build test
+}
+
+package() {
+  install -Dm755 "$srcdir/out/bin/azs" "$pkgdir/usr/bin/azs"
+  install -Dm644 "$_root/README.md" "$pkgdir/usr/share/doc/azs/README.md"
+  install -Dm644 "$_root/CHANGELOG.md" "$pkgdir/usr/share/doc/azs/CHANGELOG.md"
+}
