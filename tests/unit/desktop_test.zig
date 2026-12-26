@@ -143,3 +143,22 @@ test "fuzzy: search ranks name matches first and filters" {
     defer a.free(r5);
     try std.testing.expectEqualStrings("Files", apps[r5[0].index].name);
 }
+
+test "desktop: every field code is stripped and quoted paths survive" {
+    const a = std.testing.allocator;
+    const codes = [_][]const u8{ "%u", "%U", "%f", "%F", "%d", "%D", "%n", "%N", "%v", "%m" };
+    for (codes) |code| {
+        const line = try std.fmt.allocPrint(a, "\"/opt/My App/bin/app\" --x {s} tail", .{code});
+        defer a.free(line);
+        const args = try desktop.parseExec(a, line, null);
+        defer desktop.freeArgs(a, args);
+        try std.testing.expectEqual(@as(usize, 3), args.len);
+        try std.testing.expectEqualStrings("/opt/My App/bin/app", args[0]);
+        try std.testing.expectEqualStrings("--x", args[1]);
+        try std.testing.expectEqualStrings("tail", args[2]);
+    }
+    const only = try desktop.parseExec(a, "firefox %u %i", null);
+    defer desktop.freeArgs(a, only);
+    try std.testing.expectEqual(@as(usize, 1), only.len);
+    try std.testing.expectEqualStrings("firefox", only[0]);
+}

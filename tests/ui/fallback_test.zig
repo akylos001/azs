@@ -59,7 +59,7 @@ test "launcher hit-testing, click target and scroll clamping" {
     l.scrollBy(-100);
     try std.testing.expectEqual(@as(usize, 0), l.list.scroll);
     l.wheel(10);
-    try std.testing.expectEqual(@as(usize, 1), l.list.scroll);
+    try std.testing.expectEqual(@as(usize, 2), l.list.scroll);
     l.wheel(-10);
     try std.testing.expectEqual(@as(usize, 0), l.list.scroll);
     // selection is independent of wheel scrolling
@@ -82,4 +82,55 @@ test "png icon decode and scale" {
         if (small.rgba[i] > 0) opaque_px += 1;
     }
     try std.testing.expect(opaque_px > 50);
+}
+
+test "launcher: wheel scrolls a 48-app list to the bottom and back across redraws" {
+    const a = std.testing.allocator;
+    const canvas_mod = @import("../../src/ui/canvas.zig");
+    const theme_mod = @import("../../src/theme/theme.zig");
+    const desktop = @import("../../src/launcher/desktop.zig");
+    const search = @import("../../src/launcher/search.zig");
+
+    var apps: [48]desktop.App = undefined;
+    for (&apps) |*app| {
+        app.* = .{ .id = @constCast("a"), .name = @constCast("App"), .generic_name = @constCast(""), .comment = @constCast(""), .exec = @constCast("true"), .icon = @constCast(""), .categories = @constCast(""), .path = @constCast(""), .file = @constCast("") };
+    }
+    var matches: [48]search.Match = undefined;
+    for (&matches, 0..) |*m, i| m.* = .{ .index = i, .score = 0 };
+
+    var l = launcher_mod.Launcher{};
+    l.matches = &matches;
+    l.list.selected = 0;
+
+    var font = font_mod.Font.init(a, 14, "sans-serif");
+    defer font.deinit();
+    const theme = theme_mod.Theme{};
+    const W = 1280;
+    const H = 800;
+    const px = try a.alloc(canvas_mod.Color, W * H);
+    defer a.free(px);
+    var cv = canvas_mod.Canvas.init(px, W, H);
+
+    l.drawOverlay(a, &cv, &font, &theme, &apps, 560);
+    try std.testing.expectEqual(@as(usize, 8), l.list.visibleRows());
+
+    var steps: usize = 0;
+    while (l.list.scroll < 40 and steps < 100) : (steps += 1) {
+        l.wheel(15);
+        l.drawOverlay(a, &cv, &font, &theme, &apps, 560);
+    }
+    try std.testing.expectEqual(@as(usize, 40), l.list.scroll);
+    try std.testing.expectEqual(@as(usize, 0), l.list.selected);
+
+    steps = 0;
+    while (l.list.scroll > 0 and steps < 100) : (steps += 1) {
+        l.wheel(-15);
+        l.drawOverlay(a, &cv, &font, &theme, &apps, 560);
+    }
+    try std.testing.expectEqual(@as(usize, 0), l.list.scroll);
+
+    var i: usize = 0;
+    while (i < 12) : (i += 1) l.move(1);
+    try std.testing.expect(l.list.selected >= l.list.scroll and l.list.selected < l.list.scroll + l.list.visibleRows());
+    l.matches = &.{};
 }

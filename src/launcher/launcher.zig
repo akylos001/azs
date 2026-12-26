@@ -27,6 +27,8 @@ pub const Launcher = struct {
     /// Panel rectangle inside the (possibly fullscreen) launcher surface.
     panel: Rect = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
     scroll_accum: f64 = 0,
+    /// Last pointer position over the launcher, in logical surface coordinates.
+    pointer: ?[2]i32 = null,
 
     pub fn deinit(self: *Launcher, alloc: std.mem.Allocator) void {
         if (self.matches.len > 0) alloc.free(self.matches);
@@ -37,6 +39,8 @@ pub const Launcher = struct {
         if (self.matches.len > 0) alloc.free(self.matches);
         self.matches = search.search(alloc, apps, self.input.text()) catch &.{};
         if (self.list.selected >= self.matches.len) self.list.selected = if (self.matches.len == 0) 0 else self.matches.len - 1;
+        self.list.scroll = 0;
+        self.list.ensureVisible(self.matches.len);
     }
 
     pub fn move(self: *Launcher, delta: i32) void {
@@ -44,6 +48,9 @@ pub const Launcher = struct {
         const n: i32 = @intCast(self.matches.len);
         const s: i32 = @intCast(self.list.selected);
         self.list.selected = @intCast(@mod(s + delta + n, n));
+        // Wrapping from the last item back to the first (or the reverse) jumps the view.
+        if (self.list.selected == 0) self.list.scroll = 0;
+        self.list.ensureVisible(self.matches.len);
     }
 
     /// Draws the launcher panel filling the whole canvas (used by previews).
@@ -74,23 +81,43 @@ pub const Launcher = struct {
         return self.list.indexAt(x, y, self.matches.len);
     }
 
-    /// Scrolls the list by `rows` (positive = down) without moving the selection,
-    /// clamped to the valid range.
+    /// Keeps `scroll` inside `0 .. count - visibleRows` after the list shrinks.
+    pub fn clampScroll(self: *Launcher) void {
+        const vis = self.list.visibleRows();
+        const count = self.matches.len;
+        const max_scroll: usize = if (vis > 0 and count > vis) count - vis else 0;
+        if (vis == 0) return;
+        if (self.list.scroll > max_scroll) self.list.scroll = max_scroll;
+    }
+
     pub fn scrollBy(self: *Launcher, rows: i32) void {
         const vis = self.list.visibleRows();
         const count = self.matches.len;
-        const max_scroll: i32 = if (count > vis) @intCast(count - vis) else 0;
+        const max_scroll: i32 = if (vis > 0 and count > vis) @intCast(count - vis) else 0;
         const cur: i32 = @intCast(self.list.scroll);
         self.list.scroll = @intCast(std.math.clamp(cur + rows, 0, max_scroll));
+        self.refreshHover();
     }
 
-    /// Accumulates wheel deltas (in surface units, 10 per notch) into row steps.
+    /// After the list moves under a stationary pointer, the hovered row is the
+    /// item now under the cursor.
+    pub fn refreshHover(self: *Launcher) void {
+        const p = self.pointer orelse return;
+        self.hover = self.indexAt(p[0], p[1]);
+    }
+
+    /// Accumulates wheel deltas (surface units; a notch is about 10–15) into
+    /// row steps. One notch moves two rows. Small high-resolution deltas are
+    /// kept until they add up to a notch.
     pub fn wheel(self: *Launcher, dy: f64) void {
+        if (dy == 0) return;
+        // A direction change should not have to unwind the previous remainder.
+        if ((dy > 0 and self.scroll_accum < 0) or (dy < 0 and self.scroll_accum > 0)) self.scroll_accum = 0;
         self.scroll_accum += dy;
-        const steps: i32 = @intFromFloat(@divTrunc(self.scroll_accum, 10.0));
-        if (steps != 0) {
-            self.scroll_accum -= @as(f64, @floatFromInt(steps)) * 10.0;
-            self.scrollBy(steps);
+        const notches: i32 = @intFromFloat(@divTrunc(self.scroll_accum, 10.0));
+        if (notches != 0) {
+            self.scroll_accum -= @as(f64, @floatFromInt(notches)) * 10.0;
+            self.scrollBy(notches * 2);
         }
     }
 
@@ -109,6 +136,9 @@ pub const Launcher = struct {
 
         const list_rect = Rect{ .x = P.x + 8, .y = P.y + header_height, .w = W - 16, .h = H - header_height - footer_height };
         self.list.rect = list_rect;
+        // Wheel scrolling moves the view without moving the selection, so do not
+        // pull `scroll` back to `selected` here. Only clamp if the list shrank.
+        self.clampScroll();
         self.list.hovered = self.hover;
 
         if (self.matches.len == 0) {

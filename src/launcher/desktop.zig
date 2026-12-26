@@ -241,8 +241,12 @@ pub fn parseExec(alloc: std.mem.Allocator, exec: []const u8, app: ?*const App) !
                 have_token = true;
                 switch (code) {
                     '%' => try cur.append(alloc, '%'),
-                    'c' => if (app) |a| try cur.appendSlice(alloc, a.name),
-                    'k' => if (app) |a| try cur.appendSlice(alloc, a.file),
+                    'c' => if (app) |a| try cur.appendSlice(alloc, a.name) else if (cur.items.len == 0) {
+                        have_token = false;
+                    },
+                    'k' => if (app) |a| try cur.appendSlice(alloc, a.file) else if (cur.items.len == 0) {
+                        have_token = false;
+                    },
                     'i' => if (app) |a| {
                         if (a.icon.len > 0) {
                             // %i expands to two arguments: --icon <icon>
@@ -251,7 +255,9 @@ pub fn parseExec(alloc: std.mem.Allocator, exec: []const u8, app: ?*const App) !
                             try args.append(alloc, try cur.toOwnedSliceSentinel(alloc, 0));
                             cur = .empty;
                             try cur.appendSlice(alloc, a.icon);
-                        } else have_token = false;
+                        } else if (cur.items.len == 0) have_token = false;
+                    } else if (cur.items.len == 0) {
+                        have_token = false;
                     },
                     else => {
                         // file/url field codes are dropped

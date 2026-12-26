@@ -606,6 +606,7 @@ pub const Shell = struct {
                 }
             },
             tag_launcher => {
+                self.launcher.pointer = .{ x, y };
                 const idx = self.launcher.indexAt(x, y);
                 if (idx != self.hover_launcher) {
                     self.hover_launcher = idx;
@@ -670,7 +671,8 @@ pub const Shell = struct {
             self.mark(self.settings_surface);
         } else if (tag == tag_launcher) {
             self.launcher.wheel(dy);
-            self.hover_launcher = null;
+            self.hover_launcher = self.launcher.hover;
+            self.launcher.hover = self.hover_launcher;
             self.mark(self.launcher_surface);
         } else if (tag == tag_notifications) {
             const count = self.store.items.items.len;

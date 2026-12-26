@@ -34,7 +34,8 @@ pub fn buildArgv(alloc: std.mem.Allocator, app: *const desktop.App, terminal_cfg
         out.deinit(alloc);
     }
     try out.append(alloc, try alloc.dupeSentinel(u8, term, 0));
-    try out.append(alloc, try alloc.dupeSentinel(u8, "-e", 0));
+    const flag: []const u8 = if (std.mem.eql(u8, std.fs.path.basename(term), "gnome-terminal")) "--" else "-e";
+    try out.append(alloc, try alloc.dupeSentinel(u8, flag, 0));
     for (args) |a| try out.append(alloc, try alloc.dupeSentinel(u8, a, 0));
     return out.toOwnedSlice(alloc);
 }
@@ -43,11 +44,22 @@ pub fn launch(alloc: std.mem.Allocator, app: *const desktop.App, terminal_cfg: [
     const argv = try buildArgv(alloc, app, terminal_cfg);
     defer desktop.freeArgs(alloc, argv);
     if (argv.len == 0) return error.EmptyCommand;
+    // `Path=` is the working directory of the launched app only. Restore our own
+    // directory afterwards so later launches are not affected.
+    var restore: ?[*:0]u8 = null;
     if (app.path.len > 0) {
         const pz = try alloc.dupeSentinel(u8, app.path, 0);
         defer alloc.free(pz);
-        _ = sys.c.chdir(pz.ptr);
+        restore = sys.c.get_current_dir_name();
+        if (sys.c.chdir(pz.ptr) != 0) {
+            if (restore) |r| sys.c.free(r);
+            restore = null;
+        }
     }
+    defer if (restore) |r| {
+        _ = sys.c.chdir(r);
+        sys.c.free(r);
+    };
     try sys.spawnDetached(argv);
 }
 

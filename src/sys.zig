@@ -5,6 +5,8 @@ const std = @import("std");
 pub const c = struct {
     pub extern "c" fn getenv(name: [*:0]const u8) ?[*:0]u8;
     pub extern "c" fn fork() c_int;
+    pub extern "c" fn get_current_dir_name() ?[*:0]u8;
+    pub extern "c" fn free(ptr: ?*anyopaque) void;
     pub extern "c" fn setsid() c_int;
     pub extern "c" fn execvp(file: [*:0]const u8, argv: [*:null]const ?[*:0]const u8) c_int;
     pub extern "c" fn _exit(code: c_int) noreturn;
