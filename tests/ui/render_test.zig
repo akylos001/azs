@@ -173,7 +173,6 @@ test "panel: draws and exposes hit targets" {
         .battery = .{ .present = true, .percent = 80 },
         .network = .{ .kind = .wifi },
         .volume = .{ .available = true, .percent = 50 },
-        .workspaces = .{ .count = 4, .active = 2 },
         .unread = 2,
         .dnd = false,
         .launcher_open = false,
@@ -183,8 +182,8 @@ test "panel: draws and exposes hit targets" {
     try std.testing.expectEqual(panel.Target.launcher, hits.hit(hits.launcher.x + 2, 17));
     try std.testing.expectEqual(panel.Target.control, hits.hit(hits.control.x + 2, 17));
     try std.testing.expectEqual(panel.Target.notifications, hits.hit(hits.notifications.x + 2, 17));
-    try std.testing.expect(std.meta.eql(panel.Target{ .workspace = 1 }, hits.hit(hits.workspaces[1].x + 3, 17)));
-    try std.testing.expectEqual(panel.Target.clock, hits.hit(640, 17));
+    try std.testing.expectEqual(panel.Target.launcher, hits.hit(640, 17));
+    try std.testing.expectEqual(@as(usize, 0), hits.open_app_count);
     try std.testing.expect(hits.control.x > hits.notifications.x);
     try std.testing.expect(hits.battery.w > 0);
 }
@@ -192,4 +191,59 @@ test "panel: draws and exposes hit targets" {
 test "launcher: height grows with rows" {
     try std.testing.expect(launcher_mod.heightFor(8) > launcher_mod.heightFor(2));
     try std.testing.expectEqual(launcher_mod.heightFor(1), launcher_mod.heightFor(0));
+}
+
+test "panel: center app menu button is centered and left side shows only open apps" {
+    const a = std.testing.allocator;
+    var font = font_mod.Font.init(a, 14, "sans-serif");
+    defer font.deinit();
+    const theme = theme_mod.Theme.dark();
+    const desktop = @import("../../src/launcher/desktop.zig");
+    var apps: [3]desktop.App = undefined;
+    for (&apps) |*app| {
+        app.* = .{ .id = @constCast("demo.desktop"), .name = @constCast("demo"), .generic_name = @constCast(""), .comment = @constCast(""), .exec = @constCast("demo"), .icon = @constCast(""), .categories = @constCast(""), .path = @constCast(""), .file = @constCast("") };
+    }
+    const open = [_]usize{ 0, 2 };
+    var px: [1280 * 34]canvas_mod.Color = @splat(0);
+    var cv = Canvas.init(&px, 1280, 34);
+    const hits = panel.draw(.{
+        .cv = &cv,
+        .font = &font,
+        .theme = &theme,
+        .clock = .{ .hour = 12, .minute = 0, .second = 0, .year = 2026, .month = 12, .day = 25, .weekday = 5 },
+        .show_seconds = false,
+        .clock_24h = true,
+        .cjk = font.supportsCjk(),
+        .battery = .{ .present = true, .percent = 80 },
+        .network = .{ .kind = .wifi },
+        .volume = .{ .available = true, .percent = 50 },
+        .unread = 0,
+        .dnd = false,
+        .launcher_open = false,
+        .control_open = false,
+        .notif_open = false,
+        .apps = &apps,
+        .open_apps = &open,
+    });
+    const center = hits.launcher.x + @divTrunc(hits.launcher.w, 2);
+    try std.testing.expect(@abs(center - 640) <= 1);
+    try std.testing.expectEqual(panel.centerButtonX(1280, hits.launcher.w), hits.launcher.x);
+    try std.testing.expectEqual(panel.Target.launcher, hits.hit(hits.launcher.x, hits.launcher.y));
+    try std.testing.expectEqual(panel.Target.launcher, hits.hit(hits.launcher.x + hits.launcher.w - 1, hits.launcher.y + hits.launcher.h - 1));
+    try std.testing.expect(hits.hit(hits.launcher.x - 1, 17) != .launcher);
+    try std.testing.expect(hits.hit(hits.launcher.x + hits.launcher.w, 17) != .launcher);
+    try std.testing.expectEqual(@as(usize, 2), hits.open_app_count);
+    try std.testing.expect(hits.open_apps[0].x < 20);
+    try std.testing.expect(hits.open_apps[1].x > hits.open_apps[0].x);
+    try std.testing.expect(hits.open_apps[1].x + hits.open_apps[1].w < hits.launcher.x);
+    try std.testing.expect(hits.hit(8, 17) != .launcher);
+    try std.testing.expect(hits.clock.x > hits.launcher.x + hits.launcher.w);
+    try std.testing.expect(hits.clock.x + hits.clock.w <= hits.network.x + 4);
+}
+
+test "panel: center button left click opens app menu, right click opens terminal" {
+    const wl = @import("../../src/wayland/client.zig");
+    try std.testing.expectEqual(panel.LauncherAction.toggle_menu, panel.launcherAction(wl.Button.left));
+    try std.testing.expectEqual(panel.LauncherAction.open_terminal, panel.launcherAction(wl.Button.right));
+    try std.testing.expectEqual(panel.LauncherAction.none, panel.launcherAction(wl.Button.middle));
 }

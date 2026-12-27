@@ -269,7 +269,9 @@ fn reloadConfig(alloc: std.mem.Allocator, sh: *shell_mod.Shell) void {
     sh.store.default_timeout_ms = cfg.notification_timeout_ms;
     if (sh.panel) |s| {
         c.zwlr_layer_surface_v1_set_size(s.layer_surface, 0, @intCast(cfg.bar_height));
-        c.zwlr_layer_surface_v1_set_exclusive_zone(s.layer_surface, cfg.bar_height);
+        const place = shell_mod.Shell.panelPlacement(cfg.bar_height, shell_mod.Shell.underNiri());
+        c.zwlr_layer_surface_v1_set_exclusive_zone(s.layer_surface, place.exclusive_zone);
+        c.zwlr_layer_surface_v1_set_margin(s.layer_surface, place.margin_top, 0, 0, 0);
     }
     if (sh.client) |cl| cl.redrawAll();
 }
@@ -319,7 +321,7 @@ fn runCheck(alloc: std.mem.Allocator, cfg: *const config_mod.Config, cfg_path: ?
 
     if (status.readNiriWorkspaces(alloc)) |w| {
         writeOut("  workspaces (niri): {d}, active {d}\n", .{ w.count, w.active });
-    } else writeOut("  workspaces: niri IPC unavailable, showing {d} configured pills\n", .{cfg.workspace_count});
+    } else writeOut("  workspaces: niri IPC unavailable\n", .{});
 
     const apps = desktop.scan(alloc) catch &.{};
     defer desktop.freeApps(alloc, @constCast(apps));

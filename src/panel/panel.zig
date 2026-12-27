@@ -1,4 +1,5 @@
-//! Top status bar / panel: launcher button, workspace pills, clock, network,
+//! Top status bar / panel: open applications (left), app menu button (center),
+//! clock, network,
 //! volume, battery, notification and control center buttons.
 const std = @import("std");
 const canvas_mod = @import("../ui/canvas.zig");
@@ -7,6 +8,9 @@ const theme_mod = @import("../theme/theme.zig");
 const status = @import("status.zig");
 const icons = @import("../ui/icons.zig");
 const roll_mod = @import("../ui/roll.zig");
+const app_icons = @import("../launcher/icons.zig");
+const desktop = @import("../launcher/desktop.zig");
+const apps_mod = @import("apps.zig");
 pub const Roll = roll_mod.Roll;
 
 pub const Rect = canvas_mod.Rect;
@@ -15,7 +19,6 @@ pub const Canvas = canvas_mod.Canvas;
 pub const Target = union(enum) {
     none,
     launcher,
-    workspace: u8,
     clock,
     network,
     volume,
@@ -27,10 +30,27 @@ pub const Target = union(enum) {
     cpu,
 };
 
+pub const LauncherAction = enum { none, toggle_menu, open_terminal };
+
+/// Center app-menu button: left click toggles the app menu, right click opens a terminal.
+pub fn launcherAction(button: anytype) LauncherAction {
+    return switch (button) {
+        .left => .toggle_menu,
+        .right => .open_terminal,
+        else => .none,
+    };
+}
+
+/// Horizontal placement of the center app-menu button (logical pixels).
+pub fn centerButtonX(bar_w: i32, button_w: i32) i32 {
+    return @divTrunc(bar_w - button_w, 2);
+}
+
 pub const Hits = struct {
     launcher: Rect = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
-    workspaces: [10]Rect = @splat(.{ .x = 0, .y = 0, .w = 0, .h = 0 }),
-    workspace_count: u8 = 0,
+    /// Open-application icons on the left (index into open_apps order).
+    open_apps: [apps_mod.max_open]Rect = @splat(.{ .x = 0, .y = 0, .w = 0, .h = 0 }),
+    open_app_count: usize = 0,
     clock: Rect = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
     network: Rect = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
     volume: Rect = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
@@ -42,9 +62,6 @@ pub const Hits = struct {
 
     pub fn hit(self: *const Hits, x: i32, y: i32) Target {
         if (self.launcher.contains(x, y)) return .launcher;
-        for (self.workspaces[0..self.workspace_count], 0..) |r, i| {
-            if (r.contains(x, y)) return .{ .workspace = @intCast(i) };
-        }
         if (self.notifications.contains(x, y)) return .notifications;
         if (self.power.contains(x, y)) return .power;
         if (self.settings.contains(x, y)) return .settings;
@@ -68,7 +85,6 @@ pub const DrawArgs = struct {
     battery: status.Battery,
     network: status.Network,
     volume: status.Volume,
-    workspaces: status.Workspaces,
     unread: usize,
     dnd: bool,
     launcher_open: bool,
@@ -78,7 +94,10 @@ pub const DrawArgs = struct {
     message: []const u8 = "",
     cpu_percent: u8 = 0,
     mem_percent: u8 = 0,
-    window_title: []const u8 = "",
+    /// Open applications (left side).
+    apps: []const desktop.App = &.{},
+    open_apps: []const usize = &.{},
+    icon_cache: ?*app_icons.Cache = null,
     network_label: []const u8 = "",
     settings_open: bool = false,
     /// Optional rolling-number states (number-flow style). Null draws static text.
@@ -161,39 +180,45 @@ pub fn draw(a: DrawArgs) Hits {
     const by = @divTrunc(H - bh, 2);
     const btn_w = bh + 4;
 
-    // Launcher button
-    const lb = Rect{ .x = pad, .y = by, .w = btn_w, .h = bh };
-    const lbg = if (a.launcher_open) th.accent else if (a.hover == .launcher) th.surface_alt else 0x00000000;
+    // Center: app menu button, exactly centered on the bar.
+    // Left click opens the app menu, right click opens a terminal.
+    const label = "应用";
+    const label_w = font.textWidth(label);
+    const lw = bh + 6 + label_w + 10;
+    const lb = Rect{ .x = @divTrunc(W - lw, 2), .y = by, .w = lw, .h = bh };
+    const lbg = if (a.launcher_open) th.accent else th.surface_alt;
     pill(cv, lb, lbg, th.corner_radius_small);
-    icons.draw(cv, .launcher, lb, if (a.launcher_open) th.accent_foreground else th.foreground);
+    const lfg = if (a.launcher_open) th.accent_foreground else th.foreground;
+    icons.draw(cv, .launcher, .{ .x = lb.x + 2, .y = lb.y, .w = bh, .h = bh }, lfg);
+    _ = font.drawTextCenteredY(cv, lb.x + bh + 2, lb, label, lfg);
     hits.launcher = lb;
 
-    // Workspace pills, numbered
-    var x = lb.x + lb.w + 8;
-    const count = @min(a.workspaces.count, 10);
-    hits.workspace_count = count;
-    var i: u8 = 0;
-    while (i < count) : (i += 1) {
-        const active = (i + 1) == a.workspaces.active;
-        const pw: i32 = if (active) 24 else 18;
-        const ph: i32 = 20;
-        const r = Rect{ .x = x, .y = @divTrunc(H - ph, 2), .w = pw, .h = ph };
-        const bg = if (active) th.accent else if (std.meta.eql(a.hover, Target{ .workspace = i })) th.surface_alt else 0x00000000;
-        if (bg != 0) cv.fillRoundedRect(r, ph / 2, bg);
-        var nb: [4]u8 = undefined;
-        const label = std.fmt.bufPrint(&nb, "{d}", .{i + 1}) catch "";
-        const fg = if (active) th.accent_foreground else th.muted;
-        font.drawTextCentered(cv, r, label, fg);
-        hits.workspaces[i] = .{ .x = x - 2, .y = 0, .w = pw + 4, .h = H };
-        x += pw + 4;
+    // Left: only the currently open applications.
+    const isz = @max(12, bh - 6);
+    var x = pad;
+    const left_limit = lb.x - 8;
+    for (a.open_apps, 0..) |app_idx, k| {
+        if (k >= apps_mod.max_open) break;
+        if (app_idx >= a.apps.len) continue;
+        if (x + bh > left_limit) break;
+        const r = Rect{ .x = x, .y = by, .w = bh, .h = bh };
+        const app = &a.apps[app_idx];
+        var drawn = false;
+        if (a.icon_cache) |ic| {
+            if (ic.get(app.icon)) |img| {
+                const ix = r.x + @divTrunc(r.w - img.w, 2);
+                const iy = r.y + @divTrunc(r.h - img.h, 2);
+                app_icons.blit(cv, img, ix, iy);
+                drawn = true;
+            }
+        }
+        if (!drawn) app_icons.drawBadge(cv, font, .{ .x = r.x + @divTrunc(bh - isz, 2), .y = r.y + @divTrunc(bh - isz, 2), .w = isz, .h = isz }, app.name);
+        // Running indicator under the icon.
+        cv.fillRoundedRect(.{ .x = r.x + @divTrunc(bh, 2) - 5, .y = H - 3, .w = 10, .h = 2 }, 1, th.accent);
+        hits.open_apps[hits.open_app_count] = r;
+        hits.open_app_count += 1;
+        x += bh + 2;
     }
-
-    // Active window title (or AZRNOS)
-    const title: []const u8 = if (a.window_title.len > 0) a.window_title else "AZRNOS";
-    const title_x = x + 10;
-    const title_max = @max(0, @divTrunc(W, 2) - title_x - 160);
-    var tbuf: [256]u8 = undefined;
-    if (title_max > 30) font.drawTextEllipsized(cv, title_x, .{ .x = 0, .y = 0, .w = W, .h = H }, title_max, title, th.muted, &tbuf);
 
     // Right side, from the right edge
     var rx = W - pad;
@@ -293,17 +318,19 @@ pub fn draw(a: DrawArgs) Hits {
         _ = drawMaybeRoll(a, r.x + chip_pad + cpu_w + gap, r, mem_txt, th.muted, .mem);
     }
 
-    // Clock centered: weekday, date, time
+    // Clock on the right, just left of the status chips.
     var cbuf: [96]u8 = undefined;
     const ctext = formatCenter(&cbuf, a.clock, a.show_seconds, a.clock_24h, a.cjk);
     const cw = font.textWidth(ctext);
-    const cx = @divTrunc(W - cw, 2);
-    _ = drawMaybeRoll(a, cx, .{ .x = 0, .y = 0, .w = W, .h = H }, ctext, th.foreground, .clock);
-    hits.clock = .{ .x = cx - 8, .y = 0, .w = cw + 16, .h = H };
+    rx -= cw + 16;
+    if (rx >= lb.x + lb.w + 4) {
+        _ = drawMaybeRoll(a, rx + 8, .{ .x = 0, .y = 0, .w = W, .h = H }, ctext, th.foreground, .clock);
+        hits.clock = .{ .x = rx, .y = 0, .w = cw + 16, .h = H };
+    }
 
     if (a.message.len > 0) {
         const mw = font.textWidth(a.message) + 20;
-        const mr = Rect{ .x = hits.clock.x - mw - 12, .y = by, .w = mw, .h = bh };
+        const mr = Rect{ .x = lb.x + lb.w + 12, .y = by, .w = mw, .h = bh };
         pill(cv, mr, th.surface_alt, th.corner_radius_small);
         font.drawTextCentered(cv, mr, a.message, th.warning);
     }

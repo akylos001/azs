@@ -1,7 +1,7 @@
 # Maintainer: Akylos
 # Build from a checkout: cd azs/packaging/arch && makepkg -si
 pkgname=azs
-pkgver=0.3.2
+pkgver=0.3.3
 pkgrel=1
 pkgdesc="AZRNOS Shell - native desktop shell for Niri and AZC"
 arch=('x86_64' 'aarch64')

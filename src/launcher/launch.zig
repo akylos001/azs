@@ -69,3 +69,16 @@ pub fn launchCommand(alloc: std.mem.Allocator, cmdline: []const u8) !void {
     if (args.len == 0) return error.EmptyCommand;
     try sys.spawnDetached(args);
 }
+
+/// Opens a modern Wayland terminal (configured terminal, $TERMINAL, or
+/// kitty / foot / alacritty / ghostty / wezterm). Never falls back to legacy terminals.
+pub fn launchTerminal(alloc: std.mem.Allocator, terminal_cfg: []const u8) !void {
+    const term = findTerminal(alloc, terminal_cfg) orelse return error.NoTerminal;
+    defer alloc.free(term);
+    const t = try alloc.dupeSentinel(u8, term, 0);
+    defer alloc.free(t);
+    try sys.spawnDetached(&.{t});
+}
+
+/// Candidate list, exposed for tests.
+pub const terminal_candidates = [_][]const u8{ "kitty", "foot", "alacritty", "ghostty", "wezterm" };

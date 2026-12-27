@@ -22,6 +22,7 @@ const cc_ui = @import("control_center/view.zig");
 const control = @import("control_center/control.zig");
 const settings_ui = @import("settings/view.zig");
 const metrics = @import("panel/metrics.zig");
+const open_apps_mod = @import("panel/apps.zig");
 const roll_mod = @import("ui/roll.zig");
 
 pub const Rect = canvas_mod.Rect;
@@ -34,6 +35,81 @@ pub const tag_control: u32 = 3;
 pub const tag_notifications: u32 = 4;
 pub const tag_toasts: u32 = 5;
 pub const tag_settings: u32 = 6;
+
+pub const notif_grace_ms: i64 = 400;
+
+/// Decides when the open notification panel closes because the pointer left it.
+///
+/// - Opening happens with the pointer on the bell in the bar, before it has
+///   entered the panel, so nothing closes at open time.
+/// - Once the pointer has entered the panel, leaving the panel closes it,
+///   unless the pointer went back onto the bell.
+/// - If the pointer leaves the bell without entering the panel (or moves along
+///   the bar away from the bell), the panel closes after a short grace period
+///   that lets the pointer cross the gap between the bar and the panel.
+pub const NotifPointer = struct {
+    entered: bool = false,
+    on_popup: bool = false,
+    on_panel: bool = false,
+    on_bell: bool = false,
+    grace_until: i64 = 0,
+
+    pub fn reset(self: *NotifPointer) void {
+        self.* = .{};
+    }
+
+    fn updateGrace(self: *NotifPointer, now: i64) void {
+        if (self.on_popup or self.on_bell) {
+            self.grace_until = 0;
+        } else if (self.grace_until == 0) {
+            self.grace_until = now + notif_grace_ms;
+        }
+    }
+
+    pub fn popupEnter(self: *NotifPointer) void {
+        self.entered = true;
+        self.on_popup = true;
+        self.grace_until = 0;
+    }
+
+    /// Returns true when the panel should close.
+    pub fn popupLeave(self: *NotifPointer, now: i64) bool {
+        self.on_popup = false;
+        if (!self.entered) return false;
+        if (self.on_bell) return false;
+        // The matching panel-enter (if the pointer moved onto the bar) arrives
+        // right after; give it the grace period instead of closing at once.
+        self.grace_until = now + notif_grace_ms;
+        return false;
+    }
+
+    pub fn panelMotion(self: *NotifPointer, on_bell: bool, now: i64) void {
+        self.on_panel = true;
+        self.on_bell = on_bell;
+        if (on_bell) {
+            self.grace_until = 0;
+        } else if (!self.on_popup) {
+            self.updateGrace(now);
+        }
+    }
+
+    pub fn panelLeave(self: *NotifPointer, now: i64) void {
+        self.on_panel = false;
+        self.on_bell = false;
+        if (!self.on_popup) self.updateGrace(now);
+    }
+
+    /// Returns true when the grace period expired with the pointer away.
+    pub fn tick(self: *NotifPointer, now: i64) bool {
+        if (self.grace_until == 0 or now < self.grace_until) return false;
+        self.grace_until = 0;
+        return !self.on_popup and !self.on_bell;
+    }
+
+    pub fn pending(self: *const NotifPointer) bool {
+        return self.grace_until != 0;
+    }
+};
 
 pub const Shell = struct {
     alloc: std.mem.Allocator,
@@ -78,6 +154,9 @@ pub const Shell = struct {
     network: status.Network = .{},
     volume: status.Volume = .{},
     workspaces: status.Workspaces = .{},
+    open_apps: open_apps_mod.OpenApps = .{},
+    /// Pointer bookkeeping for closing the notification panel when the pointer leaves it.
+    notif_ptr: NotifPointer = .{},
 
     panel_hits: panel_mod.Hits = .{},
     cc_hits: cc_ui.Hits = .{},
@@ -102,6 +181,31 @@ pub const Shell = struct {
     message: [96]u8 = @splat(0),
     message_len: usize = 0,
     message_until: i64 = 0,
+
+    /// Layer-shell placement of the top bar.
+    pub const PanelPlacement = struct { exclusive_zone: i32, margin_top: i32 };
+
+    /// AZC places a layer with exclusive_zone >= 0 inside the usable area, which
+    /// already excludes that layer's own reserved strip, so the bar ends up one
+    /// bar height below the top edge. Compensate: reserve h via
+    /// exclusive_zone 2h + margin -h, which puts the bar at y = 0 while windows
+    /// still stay below it. Niri follows the protocol (margin 0, zone h).
+    pub fn panelPlacement(h: i32, under_niri: bool) PanelPlacement {
+        if (!under_niri and h > 0) return .{ .exclusive_zone = h * 2, .margin_top = -h };
+        return .{ .exclusive_zone = h, .margin_top = 0 };
+    }
+
+    pub fn underNiri() bool {
+        const v = sys.getenv("NIRI_SOCKET") orelse return false;
+        return v.len > 0;
+    }
+
+    fn applyPanelPlacement(self: *Shell, s: *wl.Surface, h: i32) void {
+        _ = self;
+        const p = panelPlacement(h, underNiri());
+        c.zwlr_layer_surface_v1_set_exclusive_zone(s.layer_surface, p.exclusive_zone);
+        c.zwlr_layer_surface_v1_set_margin(s.layer_surface, p.margin_top, 0, 0, 0);
+    }
 
     pub fn init(alloc: std.mem.Allocator, cfg: config_mod.Config, theme_override: ?theme_mod.Mode) Shell {
         const mode = theme_override orelse cfg.theme;
@@ -166,6 +270,7 @@ pub const Shell = struct {
         }
         if (self.control_open) self.cc.refresh(self.alloc);
         self.metrics.sample(self.alloc);
+        self.open_apps = open_apps_mod.scan(self.alloc, self.apps);
         self.refreshTitle();
         self.refreshNetworkLabel();
         self.last_status_ms = sys.monotonicMs();
@@ -299,7 +404,7 @@ pub const Shell = struct {
         const s = self.panel orelse return;
         const h = self.px(self.cfg.bar_height);
         c.zwlr_layer_surface_v1_set_size(s.layer_surface, 0, @intCast(h));
-        c.zwlr_layer_surface_v1_set_exclusive_zone(s.layer_surface, h);
+        self.applyPanelPlacement(s, h);
         c.wl_surface_commit(s.wl_surface);
         s.dirty = true;
     }
@@ -376,7 +481,8 @@ pub const Shell = struct {
             .layer = .top,
             .anchor = wl.anchor_top | wl.anchor_left | wl.anchor_right,
             .height = self.cfg.bar_height,
-            .exclusive_zone = self.cfg.bar_height,
+            .exclusive_zone = panelPlacement(self.cfg.bar_height, underNiri()).exclusive_zone,
+            .margin_top = panelPlacement(self.cfg.bar_height, underNiri()).margin_top,
             .namespace = "azs-panel",
         });
         self.detectOutput();
@@ -416,6 +522,14 @@ pub const Shell = struct {
         self.launcher_open = true;
     }
 
+    pub fn openTerminal(self: *Shell) void {
+        if (self.launcher_open) self.toggleLauncher();
+        launch.launchTerminal(self.alloc, self.cfg.terminalCmd()) catch |e| {
+            std.log.warn("cannot open terminal: {s}", .{@errorName(e)});
+            self.setMessage("未找到可用的终端");
+        };
+    }
+
     pub fn closeControl(self: *Shell) void {
         if (!self.control_open) return;
         if (self.control_surface) |s| self.client.?.destroySurface(s);
@@ -443,6 +557,7 @@ pub const Shell = struct {
     }
 
     pub fn closeNotifications(self: *Shell) void {
+        self.notif_ptr.reset();
         if (!self.notif_open) return;
         if (self.notif_surface) |s| self.client.?.destroySurface(s);
         self.notif_surface = null;
@@ -467,6 +582,10 @@ pub const Shell = struct {
             .namespace = "azs-notifications",
         }) catch return;
         self.notif_open = true;
+        self.notif_ptr.reset();
+        // The click happened on the bell, so the pointer starts on the bell.
+        self.notif_ptr.on_panel = true;
+        self.notif_ptr.on_bell = self.hover_panel == .notifications;
     }
 
     pub fn updateToastsPublic(self: *Shell) void {
@@ -526,6 +645,11 @@ pub const Shell = struct {
                 _ = self.font.drawText(cv, cv.width - w - 32, cv.height - 28, label, @import("ui/color.zig").withAlpha(self.theme.foreground, 70));
             },
             tag_panel => {
+                if (self.icon_cache == null) {
+                    self.icon_cache = app_icons.Cache.init(self.alloc);
+                    const icon_px: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(app_icons.icon_size)) * self.scale * @as(f32, @floatFromInt(@max(1, self.output_scale)))));
+                    self.icon_cache.?.setSize(@max(8, icon_px));
+                }
                 const msg: []const u8 = if (sys.monotonicMs() < self.message_until) self.message[0..self.message_len] else "";
                 self.panel_hits = panel_mod.draw(.{
                     .cv = cv,
@@ -538,7 +662,6 @@ pub const Shell = struct {
                     .battery = self.battery,
                     .network = self.network,
                     .volume = self.volume,
-                    .workspaces = self.workspaces,
                     .unread = self.store.unreadCount(),
                     .dnd = self.store.dnd,
                     .launcher_open = self.launcher_open,
@@ -548,7 +671,9 @@ pub const Shell = struct {
                     .message = msg,
                     .cpu_percent = self.metrics.cpu,
                     .mem_percent = self.metrics.mem.usedPercent(),
-                    .window_title = self.title_buf[0..self.title_len],
+                    .apps = self.apps,
+                    .open_apps = self.open_apps.slice(),
+                    .icon_cache = if (self.icon_cache) |*ic| ic else null,
                     .network_label = self.net_label[0..self.net_label_len],
                     .settings_open = self.settings_open,
                     .rolls = &self.rolls,
@@ -612,6 +737,7 @@ pub const Shell = struct {
                     self.hover_panel = t;
                     self.mark(self.panel);
                 }
+                if (self.notif_open) self.notif_ptr.panelMotion(t == .notifications, sys.monotonicMs());
             },
             tag_launcher => {
                 self.launcher.pointer = .{ x, y };
@@ -637,6 +763,7 @@ pub const Shell = struct {
                 }
             },
             tag_notifications => {
+                self.notif_ptr.popupEnter();
                 const t = self.notif_hits.hit(x, y);
                 if (!std.meta.eql(t, self.hover_notif)) {
                     self.hover_notif = t;
@@ -653,6 +780,7 @@ pub const Shell = struct {
             tag_panel => {
                 self.hover_panel = .none;
                 self.mark(self.panel);
+                if (self.notif_open) self.notif_ptr.panelLeave(sys.monotonicMs());
             },
             tag_launcher => {
                 self.hover_launcher = null;
@@ -665,6 +793,7 @@ pub const Shell = struct {
             tag_notifications => {
                 self.hover_notif = .none;
                 self.mark(self.notif_surface);
+                if (self.notif_open) _ = self.notif_ptr.popupLeave(sys.monotonicMs());
             },
             else => {},
         }
@@ -705,7 +834,11 @@ pub const Shell = struct {
             tag_panel => {
                 const t = self.panel_hits.hit(x, y);
                 switch (t) {
-                    .launcher => self.toggleLauncher(),
+                    .launcher => switch (panel_mod.launcherAction(button)) {
+                        .toggle_menu => self.toggleLauncher(),
+                        .open_terminal => self.openTerminal(),
+                        .none => {},
+                    },
                     .control => self.toggleControl(),
                     .settings => self.toggleSettings(),
                     .power => self.openSettings(.power),
@@ -717,15 +850,6 @@ pub const Shell = struct {
                             self.toggleControl();
                         }
                         self.volume = status.readVolume(self.alloc);
-                    },
-                    .workspace => |i| {
-                        if (!self.workspaces.known) self.workspaces.active = i + 1;
-                        var buf: [16]u8 = undefined;
-                        const idx = std.fmt.bufPrint(&buf, "{d}", .{i + 1}) catch "1";
-                        if (sys.getenv("NIRI_SOCKET") != null) {
-                            if (sys.runCapture(self.alloc, &.{ "niri", "msg", "action", "focus-workspace", idx }, 1000)) |o| self.alloc.free(o);
-                            self.refreshStatus();
-                        }
                     },
                     else => {
                         if (button == .right) self.toggleControl();
@@ -1025,6 +1149,11 @@ pub const Shell = struct {
     pub fn tick(self: *Shell) i32 {
         const now = sys.monotonicMs();
         var changed = false;
+        if (self.notif_open and self.notif_ptr.tick(now)) {
+            self.closeNotifications();
+            self.mark(self.panel);
+            self.updateToasts();
+        }
         if (self.store.tick(now)) {
             changed = true;
             if (self.dbus) |*d| d.flushClosed();
@@ -1059,6 +1188,7 @@ pub const Shell = struct {
             self.updateToasts();
         }
         var timeout: i32 = 1000;
+        if (self.notif_open and self.notif_ptr.pending()) timeout = @min(timeout, 50);
         if (self.store.nextExpiryIn(now)) |e| {
             const clamped = std.math.clamp(e, 0, 1000);
             timeout = @intCast(@min(@as(i64, timeout), clamped + 20));

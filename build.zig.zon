@@ -1,6 +1,6 @@
 .{
     .name = .azs,
-    .version = "0.3.2",
+    .version = "0.3.3",
     .fingerprint = 0xaa88c9ff59b40e5f,
     .minimum_zig_version = "0.17.1",
     .dependencies = .{},
