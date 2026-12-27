@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.2 — 2026-12-26
+
+- 移除旧依赖与兼容回退：音频状态、控制中心和设置面板改为纯原生 PipeWire（`wpctl`），移除 PulseAudio（`pactl`）与 ALSA（`amixer`）回退。
+- 终端启动（`Terminal=true`）仅保留现代 Wayland 原生终端（`kitty`、`foot`、`alacritty`、`ghostty`、`wezterm`），移除 `xterm`、`gnome-terminal`、`konsole`、`xfce4-terminal` 旧回退。
+- 更新 Arch `PKGBUILD` 为纯现代依赖（`wayland`、`freetype2`、`harfbuzz`、`fontconfig`、`libpng`、`dbus`、`pipewire`、`wireplumber`、`noto-fonts-cjk`）。
+
 ## [0.3.1] - 2026-12-26
 
 ### Fixed

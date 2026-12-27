@@ -307,7 +307,7 @@ fn runCheck(alloc: std.mem.Allocator, cfg: *const config_mod.Config, cfg_path: ?
     const vol = status.readVolume(alloc);
     if (vol.available) {
         writeOut("  volume: {d}%{s} (via {s})\n", .{ vol.percent, if (vol.muted) " muted" else "", vol.backend });
-    } else writeOut("  volume: unavailable (wpctl/pactl/amixer not found or no audio server)\n", .{});
+    } else writeOut("  volume: unavailable (wpctl not found or PipeWire not running)\n", .{});
 
     const br = status.readBrightness(alloc, "");
     if (br.available) {

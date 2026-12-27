@@ -161,25 +161,30 @@ pub const Sink = struct {
     item: Item = .{},
 };
 
-/// Parses `pactl list short sinks`: "id\tname\tdriver\tformat\tstate".
-pub fn parseShortSinks(text: []const u8, out: *List) void {
-    var lines = std.mem.splitScalar(u8, text, '\n');
-    while (lines.next()) |line| {
-        if (trim(line).len == 0) continue;
-        var parts = std.mem.splitScalar(u8, line, '\t');
-        const id = parts.next() orelse continue;
-        const name = parts.next() orelse continue;
-        const item = out.add() orelse break;
-        item.setId(trim(id));
-        item.setA(trim(name));
-    }
-}
-
 /// Parses `wpctl status` Audio/Sinks section. Lines look like:
 /// " │  *   48. Built-in Audio Analog Stereo  [vol: 0.50]"
 pub fn parseWpctlSinks(text: []const u8, out: *List) void {
+    parseWpctlAudioSection(text, "Sinks:", out);
+}
+
+/// Parses `wpctl status` Audio/Sources section and returns the default source name.
+pub fn parseWpctlDefaultSource(text: []const u8, buf: []u8) []const u8 {
+    var sources = List{};
+    parseWpctlAudioSection(text, "Sources:", &sources);
+    for (sources.items[0..sources.len]) |*it| {
+        if (it.flag) {
+            const name = it.textA();
+            const n = @min(name.len, buf.len);
+            @memcpy(buf[0..n], name[0..n]);
+            return buf[0..n];
+        }
+    }
+    return "";
+}
+
+fn parseWpctlAudioSection(text: []const u8, header: []const u8, out: *List) void {
     var in_audio = false;
-    var in_sinks = false;
+    var in_section = false;
     var lines = std.mem.splitScalar(u8, text, '\n');
     while (lines.next()) |raw| {
         const line = raw;
@@ -189,15 +194,15 @@ pub fn parseWpctlSinks(text: []const u8, out: *List) void {
         }
         if (line.len > 0 and line[0] != ' ' and !std.mem.startsWith(u8, line, "Audio")) in_audio = false;
         if (!in_audio) continue;
-        if (std.mem.indexOf(u8, line, "Sinks:") != null) {
-            in_sinks = true;
+        if (std.mem.indexOf(u8, line, header) != null) {
+            in_section = true;
             continue;
         }
-        if (in_sinks and (std.mem.indexOf(u8, line, "Sources:") != null or std.mem.indexOf(u8, line, "Filters:") != null or std.mem.indexOf(u8, line, "Streams:") != null or std.mem.indexOf(u8, line, "Devices:") != null)) {
-            in_sinks = false;
+        if (in_section and (std.mem.indexOf(u8, line, "Sinks:") != null or std.mem.indexOf(u8, line, "Sources:") != null or std.mem.indexOf(u8, line, "Filters:") != null or std.mem.indexOf(u8, line, "Streams:") != null or std.mem.indexOf(u8, line, "Devices:") != null)) {
+            in_section = false;
             continue;
         }
-        if (!in_sinks) continue;
+        if (!in_section) continue;
         // find "<id>. "
         var i: usize = 0;
         while (i < line.len and (line[i] < '0' or line[i] > '9')) : (i += 1) {}
@@ -215,22 +220,10 @@ pub fn parseWpctlSinks(text: []const u8, out: *List) void {
     }
 }
 
-pub const AudioBackend = enum { none, wpctl, pactl };
+pub const AudioBackend = enum { none, wpctl };
 
 pub fn readSinks(alloc: std.mem.Allocator, out: *List) AudioBackend {
     out.len = 0;
-    if (sys.runCapture(alloc, &.{ "pactl", "list", "short", "sinks" }, 1500)) |txt| {
-        defer alloc.free(txt);
-        parseShortSinks(txt, out);
-        if (out.len > 0) {
-            if (sys.runCapture(alloc, &.{ "pactl", "get-default-sink" }, 1500)) |d| {
-                defer alloc.free(d);
-                const dn = trim(d);
-                for (out.items[0..out.len]) |*it| it.flag = std.mem.eql(u8, it.textA(), dn);
-            }
-            return .pactl;
-        }
-    }
     if (sys.runCapture(alloc, &.{ "wpctl", "status" }, 1500)) |txt| {
         defer alloc.free(txt);
         parseWpctlSinks(txt, out);
@@ -241,9 +234,6 @@ pub fn readSinks(alloc: std.mem.Allocator, out: *List) AudioBackend {
 
 pub fn setDefaultSink(alloc: std.mem.Allocator, backend: AudioBackend, item: *const Item) void {
     switch (backend) {
-        .pactl => {
-            if (sys.runCapture(alloc, &.{ "pactl", "set-default-sink", item.textA() }, 1500)) |o| alloc.free(o);
-        },
         .wpctl => {
             if (sys.runCapture(alloc, &.{ "wpctl", "set-default", item.ident() }, 1500)) |o| alloc.free(o);
         },
@@ -252,12 +242,9 @@ pub fn setDefaultSink(alloc: std.mem.Allocator, backend: AudioBackend, item: *co
 }
 
 pub fn defaultSource(alloc: std.mem.Allocator, buf: []u8) []const u8 {
-    if (sys.runCapture(alloc, &.{ "pactl", "get-default-source" }, 1500)) |d| {
-        defer alloc.free(d);
-        const t = trim(d);
-        const n = @min(t.len, buf.len);
-        @memcpy(buf[0..n], t[0..n]);
-        return buf[0..n];
+    if (sys.runCapture(alloc, &.{ "wpctl", "status" }, 1500)) |txt| {
+        defer alloc.free(txt);
+        return parseWpctlDefaultSource(txt, buf);
     }
     return "";
 }

@@ -1,18 +1,16 @@
 # Maintainer: Akylos
 # Build from a checkout: cd azs/packaging/arch && makepkg -si
 pkgname=azs
-pkgver=0.3.1
+pkgver=0.3.2
 pkgrel=1
 pkgdesc="AZRNOS Shell - native desktop shell for Niri and AZC"
 arch=('x86_64' 'aarch64')
 license=('MIT')
-depends=('wayland' 'libxkbcommon' 'freetype2' 'fontconfig' 'dbus' 'libpng')
-optdepends=('pipewire: volume control via wpctl'
-            'brightnessctl: backlight control'
+depends=('wayland' 'libxkbcommon' 'freetype2' 'harfbuzz' 'fontconfig' 'libpng' 'dbus' 'pipewire' 'wireplumber' 'noto-fonts-cjk')
+optdepends=('brightnessctl: backlight control'
             'networkmanager: Wi-Fi toggle via nmcli'
             'power-profiles-daemon: power mode switching'
-            'libnotify: notify-send for testing notifications'
-            'noto-fonts-cjk: Chinese text rendering')
+            'libnotify: notify-send for testing notifications')
 makedepends=('zig>=0.17.1' 'wayland')
 options=('!debug')
 

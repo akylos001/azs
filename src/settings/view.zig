@@ -357,7 +357,7 @@ fn drawSound(a: DrawArgs, hits: *Hits, cx: i32, y0: i32, cw: i32) void {
     caption(a, cx, y, "输出设备（点击切换）", th.muted);
     y += 28;
     if (st.sinks.len == 0) {
-        row(a, cx, y, cw, "没有找到音频服务（wpctl / pactl）", "", false);
+        row(a, cx, y, cw, "没有找到音频服务（PipeWire / wpctl）", "", false);
         y += 32;
     }
     for (st.sinks.slice(), 0..) |*s, k| {

@@ -7,7 +7,7 @@ const desktop = @import("desktop.zig");
 fn findTerminal(alloc: std.mem.Allocator, configured: []const u8) ?[]const u8 {
     if (configured.len > 0) return alloc.dupe(u8, configured) catch null;
     if (sys.getenv("TERMINAL")) |t| return alloc.dupe(u8, t) catch null;
-    const candidates = [_][]const u8{ "foot", "alacritty", "kitty", "ghostty", "wezterm", "gnome-terminal", "konsole", "xfce4-terminal", "xterm" };
+    const candidates = [_][]const u8{ "kitty", "foot", "alacritty", "ghostty", "wezterm" };
     const path = sys.getenv("PATH") orelse "/usr/local/bin:/usr/bin:/bin";
     for (candidates) |cand| {
         var it = std.mem.splitScalar(u8, path, ':');
@@ -34,8 +34,7 @@ pub fn buildArgv(alloc: std.mem.Allocator, app: *const desktop.App, terminal_cfg
         out.deinit(alloc);
     }
     try out.append(alloc, try alloc.dupeSentinel(u8, term, 0));
-    const flag: []const u8 = if (std.mem.eql(u8, std.fs.path.basename(term), "gnome-terminal")) "--" else "-e";
-    try out.append(alloc, try alloc.dupeSentinel(u8, flag, 0));
+    try out.append(alloc, try alloc.dupeSentinel(u8, "-e", 0));
     for (args) |a| try out.append(alloc, try alloc.dupeSentinel(u8, a, 0));
     return out.toOwnedSlice(alloc);
 }

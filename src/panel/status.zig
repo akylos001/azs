@@ -157,43 +157,10 @@ pub fn parseWpctl(text: []const u8) ?Volume {
     return .{ .available = true, .percent = @intFromFloat(@round(std.math.clamp(v, 0, 2) * 100)), .muted = muted, .backend = "wpctl" };
 }
 
-/// Parses `pactl get-sink-volume` output containing e.g. "/ 45% /".
-pub fn parsePactl(text: []const u8) ?Volume {
-    const pct = std.mem.indexOfScalar(u8, text, '%') orelse return null;
-    var start = pct;
-    while (start > 0 and std.ascii.isDigit(text[start - 1])) start -= 1;
-    if (start == pct) return null;
-    const v = std.fmt.parseInt(u16, text[start..pct], 10) catch return null;
-    return .{ .available = true, .percent = v, .muted = false, .backend = "pactl" };
-}
-
-/// Parses `amixer get Master` output: "[45%] ... [on]" / "[off]".
-pub fn parseAmixer(text: []const u8) ?Volume {
-    var v = parsePactl(text) orelse return null;
-    v.backend = "amixer";
-    v.muted = std.mem.indexOf(u8, text, "[off]") != null;
-    return v;
-}
-
 pub fn readVolume(alloc: std.mem.Allocator) Volume {
     if (sys.runCapture(alloc, &.{ "wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@" }, 1500)) |out| {
         defer alloc.free(out);
         if (parseWpctl(out)) |v| return v;
-    }
-    if (sys.runCapture(alloc, &.{ "pactl", "get-sink-volume", "@DEFAULT_SINK@" }, 1500)) |out| {
-        defer alloc.free(out);
-        if (parsePactl(out)) |v| {
-            var vol = v;
-            if (sys.runCapture(alloc, &.{ "pactl", "get-sink-mute", "@DEFAULT_SINK@" }, 1500)) |m| {
-                defer alloc.free(m);
-                vol.muted = std.mem.indexOf(u8, m, "yes") != null;
-            }
-            return vol;
-        }
-    }
-    if (sys.runCapture(alloc, &.{ "amixer", "get", "Master" }, 1500)) |out| {
-        defer alloc.free(out);
-        if (parseAmixer(out)) |v| return v;
     }
     return .{};
 }

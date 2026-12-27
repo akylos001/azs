@@ -1,5 +1,5 @@
 //! Control center state and safe, non-root control hooks.
-//! Volume goes through PipeWire (wpctl) with pactl/amixer fallbacks; brightness
+//! Volume goes through PipeWire (wpctl) natively; brightness
 //! through sysfs when writable, otherwise brightnessctl; Wi-Fi radio through
 //! NetworkManager (nmcli); power profile through power-profiles-daemon
 //! (powerprofilesctl). AZS never runs as root and never writes hardware directly
@@ -50,25 +50,17 @@ fn runOk(alloc: std.mem.Allocator, argv: []const []const u8) bool {
 }
 
 pub fn volumeStep(alloc: std.mem.Allocator, up: bool) bool {
-    if (runOk(alloc, &.{ "wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", if (up) "5%+" else "5%-" })) return true;
-    if (runOk(alloc, &.{ "pactl", "set-sink-volume", "@DEFAULT_SINK@", if (up) "+5%" else "-5%" })) return true;
-    return runOk(alloc, &.{ "amixer", "-q", "set", "Master", if (up) "5%+" else "5%-" });
+    return runOk(alloc, &.{ "wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", if (up) "5%+" else "5%-" });
 }
 
 pub fn volumeSet(alloc: std.mem.Allocator, percent: u8) bool {
     var buf: [16]u8 = undefined;
     const frac = std.fmt.bufPrint(&buf, "{d:.2}", .{@as(f64, @floatFromInt(percent)) / 100.0}) catch return false;
-    if (runOk(alloc, &.{ "wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", frac })) return true;
-    var pbuf: [8]u8 = undefined;
-    const pct = std.fmt.bufPrint(&pbuf, "{d}%", .{percent}) catch return false;
-    if (runOk(alloc, &.{ "pactl", "set-sink-volume", "@DEFAULT_SINK@", pct })) return true;
-    return runOk(alloc, &.{ "amixer", "-q", "set", "Master", pct });
+    return runOk(alloc, &.{ "wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", frac });
 }
 
 pub fn volumeToggleMute(alloc: std.mem.Allocator) bool {
-    if (runOk(alloc, &.{ "wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle" })) return true;
-    if (runOk(alloc, &.{ "pactl", "set-sink-mute", "@DEFAULT_SINK@", "toggle" })) return true;
-    return runOk(alloc, &.{ "amixer", "-q", "set", "Master", "toggle" });
+    return runOk(alloc, &.{ "wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle" });
 }
 
 pub fn brightnessStep(alloc: std.mem.Allocator, st: *const State, up: bool) bool {

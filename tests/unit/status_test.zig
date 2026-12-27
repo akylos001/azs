@@ -65,11 +65,9 @@ test "status: volume parsers" {
     try std.testing.expect(m.muted);
     try std.testing.expect(status.parseWpctl("garbage") == null);
 
-    const p = status.parsePactl("Volume: front-left: 29491 /  45% / -20.79 dB, front-right: 29491 /  45% / -20.79 dB\n").?;
-    try std.testing.expectEqual(@as(u16, 45), p.percent);
-    const am = status.parseAmixer("  Front Left: Playback 32768 [50%] [off]\n").?;
-    try std.testing.expectEqual(@as(u16, 50), am.percent);
-    try std.testing.expect(am.muted);
+    const hi = status.parseWpctl("Volume: 1.50\n").?;
+    try std.testing.expectEqual(@as(u16, 150), hi.percent);
+    try std.testing.expectEqualStrings("wpctl", hi.backend);
 }
 
 test "status: clock formatting" {

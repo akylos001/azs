@@ -29,7 +29,7 @@
 
 ## 控制中心
 
-所有控制都通过用户权限下的标准工具或服务完成：`wpctl` / `pactl` / `amixer`、`brightnessctl`、`nmcli`、`powerprofilesctl`、`loginctl`。AZS 不直接以特权写硬件。
+所有控制都通过用户权限下的标准工具或服务完成：`wpctl`（PipeWire）、`brightnessctl`、`nmcli`、`powerprofilesctl`、`loginctl`。AZS 不直接以特权写硬件。
 
 ## 安全
 

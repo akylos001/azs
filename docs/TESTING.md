@@ -10,7 +10,7 @@ zig build test
 |---|---|
 | `tests/unit/desktop_test.zig` | `.desktop` 解析、隐藏条目、Exec 引号与字段码、应用扫描、终端包装、模糊搜索排序 |
 | `tests/unit/config_test.zig` | 配置默认值、解析、非法值、范围限制、文件加载、主题切换 |
-| `tests/unit/status_test.zig` | 伪造 sysfs 下的电池、网络、亮度解析；wpctl/pactl/amixer 输出解析；时钟格式；niri 工作区 JSON |
+| `tests/unit/status_test.zig` | 伪造 sysfs 下的电池、网络、亮度解析；PipeWire wpctl 输出解析；时钟格式；niri 工作区 JSON |
 | `tests/unit/notification_test.zig` | 通知队列、替换、过期、删除、勿扰、历史上限、标记清理 |
 | `tests/ui/render_test.zig` | 帧缓冲填充、裁剪、alpha 混合、圆角、预乘、布局、文本输入、列表、滑块、字体渲染、面板命中测试 |
 | `tests/integration/shell_test.zig` | 离屏渲染全部界面、启动器输入过滤与键盘导航、主题覆盖、无显示器时连接失败、D-Bus 服务启动 |
